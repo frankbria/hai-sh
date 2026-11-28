@@ -132,6 +132,17 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
+          # A re-run after a partial upload finishes the release; the next
+          # step checks every file on the index is the one this run built.
+          skip-existing: true
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: src
+      - name: Check TestPyPI serves the files this run built
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 src/scripts/check_uploaded.py https://test.pypi.org "$VERSION" dist/
 
   verify-testpypi:
     name: Install from TestPyPI (${{ matrix.os }}, py${{ matrix.python }})
@@ -208,3 +219,13 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: src
+      - name: Check PyPI serves the files this run built
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 src/scripts/check_uploaded.py https://pypi.org "$VERSION" dist/

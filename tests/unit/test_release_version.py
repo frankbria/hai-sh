@@ -102,7 +102,13 @@ class TestPyPI:
 
     @pytest.mark.parametrize(
         "headings",
-        ["## v0.1.50\n## Unreleased\n", "## v0.1.5.1 (2026-12-01)\n", "## v0.1.5+local\n", "## v0.1.5rc1\n"],
+        [
+            "## v0.1.50\n## Unreleased\n",
+            "## v0.1.5.1 (2026-12-01)\n",
+            "## v0.1.5+local\n",
+            "## v0.1.5rc1\n",
+            "## Unreleased\n\n```markdown\n## v0.1.5 (example)\n```\n",
+        ],
     )
     def test_refuses_without_a_changelog_section(self, tmp_path, headings):
         root = _make_repo(tmp_path, "0.1.5", "0.1.5", headings)
@@ -146,3 +152,41 @@ def test_workflow_only_runs_by_hand_and_pins_the_publish_action():
     # Inputs reach shell steps only through env, never ${{ }} inside run:
     for run in re.findall(r"run: \|\n((?:\s{10,}.*\n)+)", text):
         assert "${{ inputs." not in run and "${{ github.event.inputs" not in run
+
+
+_spec_up = importlib.util.spec_from_file_location("check_uploaded", REPO / "scripts" / "check_uploaded.py")
+cu = importlib.util.module_from_spec(_spec_up)
+_spec_up.loader.exec_module(cu)
+
+
+class TestCheckUploaded:
+    def test_all_files_served_unchanged(self):
+        assert cu.compare({"a.whl": "1", "a.tar.gz": "2"}, {"a.whl": "1", "a.tar.gz": "2", "x": "9"}) == []
+
+    def test_reports_a_missing_file(self):
+        assert cu.compare({"a.whl": "1", "a.tar.gz": "2"}, {"a.whl": "1"}) == ["a.tar.gz is not on the index"]
+
+    def test_reports_a_file_that_differs(self):
+        (problem,) = cu.compare({"a.whl": "1"}, {"a.whl": "3"})
+        assert "has sha256 3, built 1" in problem
+
+    def test_stops_at_once_on_a_different_file(self, tmp_path, monkeypatch):
+        (tmp_path / "a.whl").write_bytes(b"built")
+        calls = []
+        monkeypatch.setattr(cu, "index_files", lambda base, v: calls.append(v) or {"a.whl": "other"})
+        monkeypatch.setattr(cu.time, "sleep", lambda s: pytest.fail("should not wait"))
+        assert cu.main(["https://pypi.org", "0.1.5", str(tmp_path)]) == 1
+        assert calls == ["0.1.5"]
+
+    def test_waits_for_the_index_then_passes(self, tmp_path, monkeypatch):
+        import hashlib
+
+        (tmp_path / "a.whl").write_bytes(b"built")
+        digest = hashlib.sha256(b"built").hexdigest()
+        answers = iter([{}, {"a.whl": digest}])
+        monkeypatch.setattr(cu, "index_files", lambda base, v: next(answers))
+        monkeypatch.setattr(cu.time, "sleep", lambda s: None)
+        assert cu.main(["https://pypi.org", "0.1.5", str(tmp_path)]) == 0
+
+    def test_refuses_a_non_https_index(self, tmp_path):
+        assert cu.main(["http://pypi.org", "0.1.5", str(tmp_path)]) == 2

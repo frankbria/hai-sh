@@ -30,6 +30,7 @@ from packaging.version import InvalidVersion, Version
 
 PYPROJECT_RE = re.compile(r'^version = "([^"\n]+)"$', re.MULTILINE)
 INIT_RE = re.compile(r'^__version__ = "([^"\n]+)"$', re.MULTILINE)
+FENCE_RE = re.compile(r"^(```|~~~).*?^\1[ \t]*$", re.MULTILINE | re.DOTALL)
 
 
 class ReleaseError(Exception):
@@ -109,7 +110,8 @@ def prepare(root, target, requested):
             )
         if version.is_devrelease:
             raise ReleaseError(f"{current} is a dev release, which doesn't go to PyPI")
-        changelog = (root / "CHANGELOG.md").read_text()
+        # Headings inside ``` fences are examples, not sections.
+        changelog = FENCE_RE.sub("", (root / "CHANGELOG.md").read_text())
         if not re.search(rf"^## v{re.escape(current)}(?=[ \t]|$)", changelog, re.MULTILINE):
             raise ReleaseError(f'CHANGELOG.md has no "## v{current}" section')
         return current
