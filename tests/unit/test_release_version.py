@@ -1,0 +1,127 @@
+"""Tests for scripts/release_version.py, the Publish workflow's version gate."""
+
+import importlib.util
+import re
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location(
+    "release_version", REPO / "scripts" / "release_version.py"
+)
+rv = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rv)
+
+
+def _make_repo(tmp_path, pyproject="0.1.4", init="0.1.4", changelog="## Unreleased\n"):
+    (tmp_path / "hai_sh").mkdir()
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project]\nname = "hai-sh"\nversion = "{pyproject}"\n'
+        '\n[tool.ruff]\ntarget-version = "py39"\n'
+    )
+    (tmp_path / "hai_sh" / "__init__.py").write_text(
+        f'"""hai."""\n__version__ = "{init}"\n__all__ = ["__version__"]\n'
+    )
+    (tmp_path / "CHANGELOG.md").write_text(f"# Changelog\n\n{changelog}")
+    return tmp_path
+
+
+def test_real_repo_versions_agree():
+    """pyproject.toml and hai_sh/__init__.py carry the same version today."""
+    import hai_sh
+
+    assert rv.current_version(REPO) == hai_sh.__version__
+
+
+def test_install_shell_reports_the_package_version(monkeypatch, capsys):
+    """hai-install-shell --version follows __version__ instead of a typed copy."""
+    import hai_sh
+    from hai_sh import install_shell
+
+    monkeypatch.setattr("sys.argv", ["hai-install-shell", "--version"])
+    with pytest.raises(SystemExit):
+        install_shell.main()
+    assert capsys.readouterr().out.strip() == f"hai-sh {hai_sh.__version__}"
+
+
+class TestTestPyPI:
+    def test_writes_the_version_into_both_files(self, tmp_path):
+        root = _make_repo(tmp_path)
+        assert rv.prepare(root, "testpypi", "0.1.5rc1") == "0.1.5rc1"
+        assert 'version = "0.1.5rc1"' in (root / "pyproject.toml").read_text()
+        assert '__version__ = "0.1.5rc1"' in (root / "hai_sh" / "__init__.py").read_text()
+        # Other lines that look like versions are untouched.
+        assert 'target-version = "py39"' in (root / "pyproject.toml").read_text()
+
+    def test_normalises_the_version(self, tmp_path):
+        root = _make_repo(tmp_path)
+        assert rv.prepare(root, "testpypi", "0.1.5-RC1") == "0.1.5rc1"
+
+    def test_needs_a_version(self, tmp_path):
+        with pytest.raises(rv.ReleaseError, match="needs --version"):
+            rv.prepare(_make_repo(tmp_path), "testpypi", "")
+
+    @pytest.mark.parametrize("bad", ["0.1.4", "0.1.4rc1", "0.1.3"])
+    def test_refuses_a_version_not_above_the_current_one(self, tmp_path, bad):
+        root = _make_repo(tmp_path)
+        with pytest.raises(rv.ReleaseError, match="must be higher"):
+            rv.prepare(root, "testpypi", bad)
+        assert 'version = "0.1.4"' in (root / "pyproject.toml").read_text()
+
+    @pytest.mark.parametrize("bad", ["next", "0.1.5 rc1", '0.1.5"\nevil = "1'])
+    def test_refuses_an_invalid_version(self, tmp_path, bad):
+        root = _make_repo(tmp_path)
+        with pytest.raises(rv.ReleaseError, match="not a valid PEP 440"):
+            rv.prepare(root, "testpypi", bad)
+        assert (root / "pyproject.toml").read_text().count("version") == 2
+
+    def test_refuses_files_that_disagree(self, tmp_path):
+        with pytest.raises(rv.ReleaseError, match="pyproject.toml says 0.1.4"):
+            rv.prepare(_make_repo(tmp_path, init="0.1.3"), "testpypi", "0.1.5rc1")
+
+
+class TestPyPI:
+    def test_passes_a_bumped_version_with_a_changelog_section(self, tmp_path):
+        root = _make_repo(tmp_path, "0.1.5", "0.1.5", "## v0.1.5 (2026-12-01)\n")
+        before = (root / "pyproject.toml").read_text()
+        assert rv.prepare(root, "pypi", "") == "0.1.5"
+        assert rv.prepare(root, "pypi", "0.1.5") == "0.1.5"
+        assert (root / "pyproject.toml").read_text() == before
+
+    def test_refuses_a_version_that_isnt_in_the_files(self, tmp_path):
+        root = _make_repo(tmp_path, changelog="## v0.1.4\n")
+        with pytest.raises(rv.ReleaseError, match="bump the version in a PR first"):
+            rv.prepare(root, "pypi", "0.1.5")
+
+    def test_refuses_without_a_changelog_section(self, tmp_path):
+        root = _make_repo(tmp_path, "0.1.5", "0.1.5", "## v0.1.50\n## Unreleased\n")
+        with pytest.raises(rv.ReleaseError, match='no "## v0.1.5" section'):
+            rv.prepare(root, "pypi", "")
+
+    def test_refuses_a_dev_release(self, tmp_path):
+        root = _make_repo(tmp_path, "0.1.5.dev1", "0.1.5.dev1", "## v0.1.5.dev1\n")
+        with pytest.raises(rv.ReleaseError, match="dev release"):
+            rv.prepare(root, "pypi", "")
+
+
+def test_main_reports_errors_without_a_traceback(tmp_path, capsys):
+    root = _make_repo(tmp_path)
+    assert rv.main(["--target", "testpypi", "--version", "0.1.5rc1", "--root", str(root)]) == 0
+    assert capsys.readouterr().out.strip() == "0.1.5rc1"
+    assert rv.main(["--target", "pypi", "--root", str(root)]) == 1
+    assert "release_version:" in capsys.readouterr().err
+
+
+def test_workflow_only_runs_by_hand_and_pins_the_publish_action():
+    """Publishing never starts on a push or PR, and the upload action is pinned."""
+    text = (REPO / ".github" / "workflows" / "publish.yml").read_text()
+    on_block = text.split("\non:", 1)[1].split("\npermissions:", 1)[0]
+    assert "workflow_dispatch" in on_block
+    for trigger in ("push", "pull_request", "release", "schedule"):
+        assert not re.search(rf"^\s+{trigger}:", on_block, re.MULTILINE)
+    uses = re.findall(r"uses:\s*(pypa/gh-action-pypi-publish@\S+)", text)
+    assert uses and all(re.fullmatch(r"pypa/gh-action-pypi-publish@[0-9a-f]{40}", u) for u in uses)
+    # Inputs reach shell steps only through env, never ${{ }} inside run:
+    for run in re.findall(r"run: \|\n((?:\s{10,}.*\n)+)", text):
+        assert "${{ inputs." not in run and "${{ github.event.inputs" not in run

@@ -1,0 +1,77 @@
+# Releasing hai-sh
+
+Releases go out through `.github/workflows/publish.yml`, started by hand.
+No API token is stored anywhere: TestPyPI and PyPI each trust that one
+workflow file through [trusted publishing](https://docs.pypi.org/trusted-publishers/).
+
+## One-time setup (a project owner, signed in on each index)
+
+### TestPyPI
+
+1. Sign in at https://test.pypi.org with the account that owns `hai-sh` there.
+2. Go to **Your projects** (https://test.pypi.org/manage/projects/), click
+   **Manage** next to `hai-sh`, then **Publishing** in the sidebar.
+3. Under **Add a new publisher**, pick the **GitHub** tab and enter:
+   - **Owner:** `frankbria`
+   - **Repository name:** `hai-sh`
+   - **Workflow name:** `publish.yml`
+   - **Environment name:** `testpypi`
+4. Click **Add**.
+
+### PyPI (only before the first real release)
+
+Same steps at https://pypi.org/manage/projects/, with **Environment name**
+`pypi`. Then, in GitHub, add a gate so a PyPI upload waits for an owner's
+click: **Settings > Environments > pypi > Required reviewers**, add yourself,
+**Save protection rules**. (GitHub creates the `pypi` and `testpypi`
+environments the first time the workflow uses them; you can also create them
+under **Settings > Environments > New environment**.)
+
+## A test release on TestPyPI
+
+1. On GitHub: **Actions > Publish > Run workflow**.
+2. **Use workflow from:** `main` (or a branch to test).
+   **Where to upload:** `testpypi`. **Version:** the next version with a
+   pre-release suffix, for example `0.1.5rc1`. Each version can be uploaded
+   only once, so a second try is `0.1.5rc2`.
+3. **Run workflow.** The run builds, checks the package, runs the full test
+   suite, uploads, then downloads the wheel back from TestPyPI, checks it is
+   byte-for-byte the one it built, and installs and runs it on Linux and macOS
+   with Python 3.9 and 3.13.
+
+The repository is not changed: the version is set in the run's checkout only.
+
+To try it yourself (hai-sh from TestPyPI, its dependencies from PyPI):
+
+```bash
+python3 -m venv /tmp/hai-rc && source /tmp/hai-rc/bin/activate
+pip download --no-deps --index-url https://test.pypi.org/simple/ hai-sh==0.1.5rc1 -d /tmp/hai-rc-dl
+pip install /tmp/hai-rc-dl/hai_sh-0.1.5rc1-py3-none-any.whl
+hai --version && hai-model status
+```
+
+`--no-deps` matters: anyone can upload to TestPyPI, so only hai-sh itself
+should come from there.
+
+## A real release on PyPI
+
+1. Open a PR that sets the version in **both** `pyproject.toml` and
+   `hai_sh/__init__.py` (for example `0.1.5`), and renames CHANGELOG.md's
+   `## Unreleased` to `## v0.1.5 (YYYY-MM-DD)`. Merge it.
+2. **Actions > Publish > Run workflow**, from `main`, **Where to upload:**
+   `pypi`, **Version:** empty.
+   The run refuses if the two version lines differ, if CHANGELOG.md has no
+   `## v0.1.5` section, or if it isn't started from `main`.
+3. If the `pypi` environment has required reviewers, approve the run when it
+   pauses at **Upload to PyPI**.
+4. Tag the release on the merged commit:
+   `git tag -a v0.1.5 -m "v0.1.5" && git push origin v0.1.5`,
+   then create the GitHub release from that tag.
+
+## Checks before a real release
+
+- A TestPyPI release candidate of the same code installed and ran (above).
+- The Ctrl+X Ctrl+H binding tried by hand in bash and in zsh after
+  `hai-install-shell`.
+- A fresh install against a real Ollama: `hai-model status`, `hai-model pull`,
+  `hai-model use`, and a first `hai` question with the model missing.
