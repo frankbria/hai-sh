@@ -291,3 +291,21 @@ def test_check_uploaded_ignores_publish_attestations(tmp_path, monkeypatch):
     monkeypatch.setattr(cu, "index_files", lambda base, v: {"a-1.0-py3-none-any.whl": digest})
     monkeypatch.setattr(cu.time, "sleep", lambda s: pytest.fail("should not wait"))
     assert cu.main(["https://pypi.org", "1.0", str(tmp_path)]) == 0
+
+
+@pytest.mark.parametrize(
+    "changelog, found",
+    [
+        ("<!--\n```\n-->\n## v0.1.5 (2026-12-01)\n", True),
+        ("```\n<!--\n```\n## v0.1.5 (2026-12-01)\n", True),
+        ("<!-- ``` -->\n## v0.1.5\n", True),
+        ("```\n<!--\n## v0.1.5\n```\n", False),
+    ],
+)
+def test_changelog_gate_reads_fences_and_comments_in_order(tmp_path, changelog, found):
+    root = _make_repo(tmp_path, "0.1.5", "0.1.5", changelog)
+    if found:
+        assert rv.prepare(root, "pypi", "") == "0.1.5"
+    else:
+        with pytest.raises(rv.ReleaseError, match='no "## v0.1.5" section'):
+            rv.prepare(root, "pypi", "")

@@ -89,6 +89,10 @@ up. A brand-new run of the same version builds new files, so it stops before
 uploading anything if the index already has some of that version; use the
 next version number instead (for example `0.1.5rc2`, or `0.1.6` on PyPI).
 
+Don't upload files for a version by hand (with `twine`) while a run for that
+version is going. The index takes each file on its own, so a hand upload in
+the middle of a run could leave one version with files from two builds.
+
 ## Checks before a real release
 
 - A TestPyPI release candidate of the same code installed and ran (above).

@@ -39,6 +39,10 @@ FENCE_RE = re.compile(
 )
 # An HTML comment, or one left open to the end of the file.
 COMMENT_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+# Both in one pass, so whichever starts first wins, as when Markdown renders:
+# backticks inside a comment open no fence, and <!-- inside a fence opens no
+# comment.
+HIDDEN_RE = re.compile(f"{COMMENT_RE.pattern}|{FENCE_RE.pattern}", re.MULTILINE | re.DOTALL)
 
 
 class ReleaseError(Exception):
@@ -119,7 +123,7 @@ def prepare(root, target, requested):
         if version.is_devrelease:
             raise ReleaseError(f"{current} is a dev release, which doesn't go to PyPI")
         # Headings inside code fences or HTML comments don't render as sections.
-        changelog = COMMENT_RE.sub("", FENCE_RE.sub("", (root / "CHANGELOG.md").read_text()))
+        changelog = HIDDEN_RE.sub("", (root / "CHANGELOG.md").read_text())
         if not re.search(rf"^## v{re.escape(current)}(?=[ \t]|$)", changelog, re.MULTILINE):
             raise ReleaseError(f'CHANGELOG.md has no "## v{current}" section')
         return current
