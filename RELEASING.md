@@ -21,11 +21,20 @@ workflow file through [trusted publishing](https://docs.pypi.org/trusted-publish
 ### PyPI (only before the first real release)
 
 Same steps at https://pypi.org/manage/projects/, with **Environment name**
-`pypi`. Then, in GitHub, add a gate so a PyPI upload waits for an owner's
-click: **Settings > Environments > pypi > Required reviewers**, add yourself,
-**Save protection rules**. (GitHub creates the `pypi` and `testpypi`
-environments the first time the workflow uses them; you can also create them
-under **Settings > Environments > New environment**.)
+`pypi`. Then, in GitHub, lock the `pypi` environment down under
+**Settings > Environments > pypi**:
+
+1. **Deployment branches and tags:** pick **Selected branches and tags**,
+   **Add deployment branch or tag rule**, enter `main`, **Add rule**. The
+   workflow also refuses PyPI from other branches, but a branch can carry an
+   edited copy of the workflow; only this setting stops that copy from getting
+   a PyPI upload token.
+2. **Required reviewers:** add yourself, so every PyPI upload waits for your
+   click. **Save protection rules**.
+
+GitHub creates the `pypi` and `testpypi` environments the first time the
+workflow uses them. To set these rules before the first run, create `pypi`
+under **Settings > Environments > New environment**.
 
 ## A test release on TestPyPI
 

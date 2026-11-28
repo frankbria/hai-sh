@@ -98,7 +98,7 @@ def prepare(root, target, requested):
         if version.is_devrelease:
             raise ReleaseError(f"{current} is a dev release, which doesn't go to PyPI")
         changelog = (root / "CHANGELOG.md").read_text()
-        if not re.search(rf"^## v{re.escape(current)}\b", changelog, re.MULTILINE):
+        if not re.search(rf"^## v{re.escape(current)}(?=[ \t]|$)", changelog, re.MULTILINE):
             raise ReleaseError(f'CHANGELOG.md has no "## v{current}" section')
         return current
 

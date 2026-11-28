@@ -15,7 +15,7 @@ _spec.loader.exec_module(rv)
 
 
 def _make_repo(tmp_path, pyproject="0.1.4", init="0.1.4", changelog="## Unreleased\n"):
-    (tmp_path / "hai_sh").mkdir()
+    (tmp_path / "hai_sh").mkdir(parents=True)
     (tmp_path / "pyproject.toml").write_text(
         f'[project]\nname = "hai-sh"\nversion = "{pyproject}"\n'
         '\n[tool.ruff]\ntarget-version = "py39"\n'
@@ -88,14 +88,20 @@ class TestPyPI:
         assert rv.prepare(root, "pypi", "") == "0.1.5"
         assert rv.prepare(root, "pypi", "0.1.5") == "0.1.5"
         assert (root / "pyproject.toml").read_text() == before
+        bare = _make_repo(tmp_path / "bare", "0.1.5", "0.1.5", "## v0.1.5\n")
+        assert rv.prepare(bare, "pypi", "") == "0.1.5"
 
     def test_refuses_a_version_that_isnt_in_the_files(self, tmp_path):
         root = _make_repo(tmp_path, changelog="## v0.1.4\n")
         with pytest.raises(rv.ReleaseError, match="bump the version in a PR first"):
             rv.prepare(root, "pypi", "0.1.5")
 
-    def test_refuses_without_a_changelog_section(self, tmp_path):
-        root = _make_repo(tmp_path, "0.1.5", "0.1.5", "## v0.1.50\n## Unreleased\n")
+    @pytest.mark.parametrize(
+        "headings",
+        ["## v0.1.50\n## Unreleased\n", "## v0.1.5.1 (2026-12-01)\n", "## v0.1.5+local\n", "## v0.1.5rc1\n"],
+    )
+    def test_refuses_without_a_changelog_section(self, tmp_path, headings):
+        root = _make_repo(tmp_path, "0.1.5", "0.1.5", headings)
         with pytest.raises(rv.ReleaseError, match='no "## v0.1.5" section'):
             rv.prepare(root, "pypi", "")
 
