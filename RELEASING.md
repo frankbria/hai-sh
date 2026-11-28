@@ -83,8 +83,9 @@ should come from there.
 ## If an upload stops halfway
 
 Open the failed run and click **Re-run failed jobs**. That re-uses the files
-the run already built, skips the ones that reached the index and uploads the
-rest. A brand-new run of the same version builds new files, so it stops before
+the run already built. The index accepts the ones it already has as they are
+(it takes a file again only if it is byte-for-byte the same) and the rest go
+up. A brand-new run of the same version builds new files, so it stops before
 uploading anything if the index already has some of that version; use the
 next version number instead (for example `0.1.5rc2`, or `0.1.6` on PyPI).
 

@@ -4,13 +4,15 @@
   python scripts/check_uploaded.py --before https://pypi.org 0.1.5 dist/
   python scripts/check_uploaded.py https://pypi.org 0.1.5 dist/
 
-The Publish workflow uploads with skip-existing, so re-running the failed jobs
-of a run after a partial upload can finish that release with the same files.
+PyPI and TestPyPI accept an upload of a file they already have only when it is
+byte-for-byte the same (and then do nothing), and refuse a different file of
+that name. So re-running the failed jobs of a run after a partial upload
+finishes it, and the index itself keeps files from two builds apart.
 
---before runs ahead of the upload. A version the index doesn't have yet is
-fine, and so is a file that isn't there yet. A file that is there must be
-byte-for-byte the one in dist/; otherwise the run stops before uploading
-anything, so one version can never mix files built from different code.
+--before runs ahead of the upload, to stop early with a plain reason. A
+version the index doesn't have yet is fine, and so is a file that isn't there
+yet. A file that is there must be the one in dist/, and the index may hold no
+file for the version that this run didn't build.
 
 Without --before it runs after the upload: every file in dist/ must be on the
 index with the same sha256. It retries for up to about five minutes while the
@@ -18,6 +20,7 @@ index catches up.
 """
 
 import hashlib
+import http.client
 import json
 import sys
 import time
@@ -60,7 +63,7 @@ def compare(built, served):
 def check_before(base, version, built):
     try:
         served = served_before(base, version)
-    except (urllib.error.URLError, ValueError, KeyError) as e:
+    except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
         print(f"check_uploaded: couldn't read the index: {e}", file=sys.stderr)
         return 1
     already = {name: digest for name, digest in served.items() if name in built}
@@ -99,7 +102,7 @@ def main(argv):
     for attempt in range(1, ATTEMPTS + 1):
         try:
             problems = compare(built, index_files(base, version))
-        except (urllib.error.URLError, ValueError, KeyError) as e:
+        except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
             problems = [f"couldn't read the index: {e}"]
         if not problems:
             for name in sorted(built):

@@ -111,6 +111,7 @@ class TestPyPI:
             "## Unreleased\n\n````markdown\n```\n## v0.1.5 (example)\n````\n",
             "## Unreleased\n\n~~~\n## v0.1.5 (example)\n~~~~\n",
             "## Unreleased\n\n```\n## v0.1.5 (left open)\n",
+            "## Unreleased\n\n<!--\n## v0.1.5\n-->\n",
         ],
     )
     def test_refuses_without_a_changelog_section(self, tmp_path, headings):
@@ -254,3 +255,27 @@ def test_workflow_checks_the_index_before_each_upload():
         upload = body.index("pypa/gh-action-pypi-publish@")
         after = body.index(f"check_uploaded.py {index} ")
         assert before < upload < after
+
+
+def test_workflow_lets_the_index_refuse_other_files():
+    """skip-existing would let a different file with the same name pass silently."""
+    text = (REPO / ".github" / "workflows" / "publish.yml").read_text()
+    assert not re.search(r"^\s*skip-existing:", text, re.MULTILINE)
+
+
+def test_check_uploaded_retries_a_stalled_read(tmp_path, monkeypatch):
+    import hashlib
+
+    (tmp_path / "a.whl").write_bytes(b"built")
+    digest = hashlib.sha256(b"built").hexdigest()
+    answers = iter([TimeoutError("read timed out"), {"a.whl": digest}])
+
+    def index(base, v):
+        a = next(answers)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    monkeypatch.setattr(cu, "index_files", index)
+    monkeypatch.setattr(cu.time, "sleep", lambda s: None)
+    assert cu.main(["https://pypi.org", "0.1.5", str(tmp_path)]) == 0

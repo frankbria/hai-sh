@@ -140,10 +140,12 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
-          # Re-running the failed jobs of this run after a partial upload
-          # finishes it with the same files; the step above has already
-          # refused files built by any other run.
-          skip-existing: true
+          print-hash: true
+          # No skip-existing: the index itself accepts a file it already has
+          # only when it is byte-for-byte the same, and refuses any other file
+          # of that name in the same request. So re-running the failed jobs of
+          # this run finishes a partial upload, and files from another build
+          # can never be mixed in, even if one appears after the step above.
       - name: Check TestPyPI serves the files this run built
         env:
           VERSION: ${{ needs.build.outputs.version }}
@@ -233,8 +235,8 @@ jobs:
         run: python3 src/scripts/check_uploaded.py --before https://pypi.org "$VERSION" dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          # See the TestPyPI job: only this run's own files can be skipped.
-          skip-existing: true
+          # No skip-existing; see the TestPyPI job.
+          print-hash: true
       - name: Check PyPI serves the files this run built
         env:
           VERSION: ${{ needs.build.outputs.version }}
