@@ -76,6 +76,10 @@ class TestTestPyPI:
             rv.prepare(root, "testpypi", bad)
         assert (root / "pyproject.toml").read_text().count("version") == 2
 
+    def test_refuses_a_local_version(self, tmp_path):
+        with pytest.raises(rv.ReleaseError, match="local part"):
+            rv.prepare(_make_repo(tmp_path), "testpypi", "0.1.5rc1+mine")
+
     def test_refuses_files_that_disagree(self, tmp_path):
         with pytest.raises(rv.ReleaseError, match="pyproject.toml says 0.1.4"):
             rv.prepare(_make_repo(tmp_path, init="0.1.3"), "testpypi", "0.1.5rc1")
@@ -103,6 +107,17 @@ class TestPyPI:
     def test_refuses_without_a_changelog_section(self, tmp_path, headings):
         root = _make_repo(tmp_path, "0.1.5", "0.1.5", headings)
         with pytest.raises(rv.ReleaseError, match='no "## v0.1.5" section'):
+            rv.prepare(root, "pypi", "")
+
+    def test_refuses_a_local_version(self, tmp_path):
+        root = _make_repo(tmp_path, "0.1.5+local", "0.1.5+local", "## v0.1.5+local\n")
+        with pytest.raises(rv.ReleaseError, match="local part"):
+            rv.prepare(root, "pypi", "")
+
+    def test_refuses_a_version_not_in_normal_form(self, tmp_path):
+        """The built files use the normal form, so the workflow's name check would fail."""
+        root = _make_repo(tmp_path, "0.1.5-RC1", "0.1.5-RC1", "## v0.1.5-RC1\n")
+        with pytest.raises(rv.ReleaseError, match="write it as 0.1.5rc1"):
             rv.prepare(root, "pypi", "")
 
     def test_refuses_a_dev_release(self, tmp_path):

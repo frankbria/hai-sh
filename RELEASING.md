@@ -18,10 +18,13 @@ workflow file through [trusted publishing](https://docs.pypi.org/trusted-publish
    - **Environment name:** `testpypi`
 4. Click **Add**.
 
-### PyPI (only before the first real release)
+### PyPI (only before the first release made with this workflow)
 
-Same steps at https://pypi.org/manage/projects/, with **Environment name**
-`pypi`. Then, in GitHub, lock the `pypi` environment down under
+`hai-sh` already exists on PyPI (0.0.1 to 0.1.4, uploaded by hand), so it is
+listed under **Your projects** there. Same steps at
+https://pypi.org/manage/projects/, with **Environment name** `pypi`. (For a
+project that doesn't exist yet, PyPI's **Publishing** page in your account
+settings takes a "pending" publisher instead.) Then, in GitHub, lock the `pypi` environment down under
 **Settings > Environments > pypi**:
 
 1. **Deployment branches and tags:** pick **Selected branches and tags**,

@@ -50,6 +50,11 @@ def _parse(value, what):
         raise ReleaseError(f"{what} {value!r} is not a valid PEP 440 version") from None
 
 
+def _refuse_local(version):
+    if version.local is not None:
+        raise ReleaseError(f"{version} has a local part (+{version.local}), which PyPI and TestPyPI refuse")
+
+
 def current_version(root):
     """The version both files agree on, or ReleaseError."""
     pyproject = _single(PYPROJECT_RE, (root / "pyproject.toml").read_text(), "pyproject.toml")
@@ -79,6 +84,7 @@ def prepare(root, target, requested):
         if not requested:
             raise ReleaseError("a TestPyPI release needs --version, for example 0.1.5rc1")
         new = _parse(requested, "--version")
+        _refuse_local(new)
         if new <= _parse(current, "pyproject.toml version"):
             raise ReleaseError(
                 f"--version {new} must be higher than pyproject.toml's {current}"
@@ -90,6 +96,12 @@ def prepare(root, target, requested):
 
     if target == "pypi":
         version = _parse(current, "pyproject.toml version")
+        _refuse_local(version)
+        if str(version) != current:
+            raise ReleaseError(
+                f"pyproject.toml's {current} isn't in normal form; write it as {version} "
+                "so it matches the built file names"
+            )
         if requested and _parse(requested, "--version") != version:
             raise ReleaseError(
                 f"--version {requested} doesn't match pyproject.toml's {current}; "
