@@ -323,3 +323,21 @@ def test_check_uploaded_fails_on_a_file_this_run_didnt_build(tmp_path, monkeypat
     monkeypatch.setattr(cu.time, "sleep", lambda s: pytest.fail("should not wait"))
     assert cu.main(["https://pypi.org", "0.1.5", str(tmp_path)]) == 1
     assert "a-linux.whl is on the index but this run didn't build it" in capsys.readouterr().err
+
+
+def test_install_check_covers_python_3_9_on_linux_with_a_runner_that_has_it():
+    """setup-python has no 3.9 build for Ubuntu 26.04 (today's ubuntu-latest).
+
+    The run for 0.1.5rc1 failed there, so the 3.9 Linux leg is pinned to an
+    Ubuntu that has the build, and no 3.9 leg is left on ubuntu-latest.
+    """
+    import yaml
+
+    text = (REPO / ".github" / "workflows" / "publish.yml").read_text()
+    matrix = yaml.safe_load(text)["jobs"]["verify-testpypi"]["strategy"]["matrix"]
+    legs = {(os_, py) for os_ in matrix["os"] for py in matrix["python"]}
+    legs -= {(e["os"], e["python"]) for e in matrix.get("exclude", [])}
+    legs |= {(i["os"], i["python"]) for i in matrix.get("include", [])}
+    assert ("ubuntu-latest", "3.9") not in legs
+    assert ("ubuntu-24.04", "3.9") in legs
+    assert {("ubuntu-latest", "3.13"), ("macos-latest", "3.9"), ("macos-latest", "3.13")} <= legs
