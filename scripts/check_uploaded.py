@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Check that an index serves exactly the files this run built.
+"""Check what an index serves for a version against the files this run built.
 
+  python scripts/check_uploaded.py --before https://pypi.org 0.1.5 dist/
   python scripts/check_uploaded.py https://pypi.org 0.1.5 dist/
 
-The Publish workflow uploads with skip-existing, so a re-run after a partial
-upload can finish the release. This check then makes sure every file in dist/
-is on the index with the same sha256, so a skipped file can't hide a mismatch
-(for example one left by an earlier run built from other code).
+The Publish workflow uploads with skip-existing, so re-running the failed jobs
+of a run after a partial upload can finish that release with the same files.
 
-Retries for up to about five minutes while the index catches up.
+--before runs ahead of the upload. A version the index doesn't have yet is
+fine, and so is a file that isn't there yet. A file that is there must be
+byte-for-byte the one in dist/; otherwise the run stops before uploading
+anything, so one version can never mix files built from different code.
+
+Without --before it runs after the upload: every file in dist/ must be on the
+index with the same sha256. It retries for up to about five minutes while the
+index catches up.
 """
 
 import hashlib
@@ -30,6 +36,16 @@ def index_files(base, version):
     return {f["filename"]: f["digests"]["sha256"] for f in data.get("urls", [])}
 
 
+def served_before(base, version):
+    """What the index already has for this version; {} if it has nothing yet."""
+    try:
+        return index_files(base, version)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {}
+        raise
+
+
 def compare(built, served):
     """Problems as text; empty when every built file is served unchanged."""
     problems = []
@@ -41,15 +57,44 @@ def compare(built, served):
     return problems
 
 
+def check_before(base, version, built):
+    try:
+        served = served_before(base, version)
+    except (urllib.error.URLError, ValueError, KeyError) as e:
+        print(f"check_uploaded: couldn't read the index: {e}", file=sys.stderr)
+        return 1
+    already = {name: digest for name, digest in served.items() if name in built}
+    problems = compare({n: built[n] for n in already}, already)
+    problems += [f"{name} is on the index but this run didn't build it" for name in sorted(set(served) - set(built))]
+    if problems:
+        for p in problems:
+            print(f"check_uploaded: {p}", file=sys.stderr)
+        print(
+            "check_uploaded: this version already has different files on the index. "
+            "Re-run the failed jobs of the run that uploaded them, or use a new version.",
+            file=sys.stderr,
+        )
+        return 1
+    for name in sorted(built):
+        state = "already there, same file" if name in already else "not there yet"
+        print(f"ok: {name} {state}")
+    return 0
+
+
 def main(argv):
+    before = bool(argv) and argv[0] == "--before"
+    if before:
+        argv = argv[1:]
     if len(argv) != 3 or not argv[0].startswith("https://"):
-        print("usage: check_uploaded.py https://INDEX VERSION DIST_DIR", file=sys.stderr)
+        print("usage: check_uploaded.py [--before] https://INDEX VERSION DIST_DIR", file=sys.stderr)
         return 2
     base, version, dist = argv[0], argv[1], Path(argv[2])
     built = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in dist.iterdir() if p.is_file()}
     if not built:
         print(f"check_uploaded: {dist} is empty", file=sys.stderr)
         return 1
+    if before:
+        return check_before(base, version, built)
     problems = ["not checked yet"]
     for attempt in range(1, ATTEMPTS + 1):
         try:

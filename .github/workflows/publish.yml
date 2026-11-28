@@ -129,16 +129,21 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          repository-url: https://test.pypi.org/legacy/
-          # A re-run after a partial upload finishes the release; the next
-          # step checks every file on the index is the one this run built.
-          skip-existing: true
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           path: src
+      - name: Stop if TestPyPI already has other files for this version
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 src/scripts/check_uploaded.py --before https://test.pypi.org "$VERSION" dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          # Re-running the failed jobs of this run after a partial upload
+          # finishes it with the same files; the step above has already
+          # refused files built by any other run.
+          skip-existing: true
       - name: Check TestPyPI serves the files this run built
         env:
           VERSION: ${{ needs.build.outputs.version }}
@@ -218,13 +223,18 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          skip-existing: true
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           path: src
+      - name: Stop if PyPI already has other files for this version
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 src/scripts/check_uploaded.py --before https://pypi.org "$VERSION" dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          # See the TestPyPI job: only this run's own files can be skipped.
+          skip-existing: true
       - name: Check PyPI serves the files this run built
         env:
           VERSION: ${{ needs.build.outputs.version }}

@@ -108,6 +108,9 @@ class TestPyPI:
             "## v0.1.5+local\n",
             "## v0.1.5rc1\n",
             "## Unreleased\n\n```markdown\n## v0.1.5 (example)\n```\n",
+            "## Unreleased\n\n````markdown\n```\n## v0.1.5 (example)\n````\n",
+            "## Unreleased\n\n~~~\n## v0.1.5 (example)\n~~~~\n",
+            "## Unreleased\n\n```\n## v0.1.5 (left open)\n",
         ],
     )
     def test_refuses_without_a_changelog_section(self, tmp_path, headings):
@@ -190,3 +193,64 @@ class TestCheckUploaded:
 
     def test_refuses_a_non_https_index(self, tmp_path):
         assert cu.main(["http://pypi.org", "0.1.5", str(tmp_path)]) == 2
+
+
+class TestCheckBeforeUpload:
+    """--before stops a run whose files differ from ones already on the index."""
+
+    @staticmethod
+    def _dist(tmp_path):
+        import hashlib
+
+        (tmp_path / "a.whl").write_bytes(b"wheel")
+        (tmp_path / "a.tar.gz").write_bytes(b"sdist")
+        return {n: hashlib.sha256(b).hexdigest() for n, b in (("a.whl", b"wheel"), ("a.tar.gz", b"sdist"))}
+
+    def test_new_version_passes(self, tmp_path, monkeypatch):
+        import urllib.error
+
+        self._dist(tmp_path)
+
+        def not_found(base, v):
+            raise urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+
+        monkeypatch.setattr(cu, "index_files", not_found)
+        assert cu.main(["--before", "https://pypi.org", "0.1.5", str(tmp_path)]) == 0
+
+    def test_same_files_from_a_partial_upload_pass(self, tmp_path, monkeypatch):
+        digests = self._dist(tmp_path)
+        monkeypatch.setattr(cu, "index_files", lambda base, v: {"a.whl": digests["a.whl"]})
+        assert cu.main(["--before", "https://pypi.org", "0.1.5", str(tmp_path)]) == 0
+
+    def test_a_different_file_already_there_stops_the_upload(self, tmp_path, monkeypatch, capsys):
+        self._dist(tmp_path)
+        monkeypatch.setattr(cu, "index_files", lambda base, v: {"a.whl": "from-another-build"})
+        assert cu.main(["--before", "https://pypi.org", "0.1.5", str(tmp_path)]) == 1
+        assert "a.whl on the index has sha256 from-another-build" in capsys.readouterr().err
+
+    def test_a_file_this_run_didnt_build_stops_the_upload(self, tmp_path, monkeypatch, capsys):
+        digests = self._dist(tmp_path)
+        monkeypatch.setattr(cu, "index_files", lambda base, v: {**digests, "a-other.whl": "x"})
+        assert cu.main(["--before", "https://pypi.org", "0.1.5", str(tmp_path)]) == 1
+        assert "a-other.whl is on the index but this run didn't build it" in capsys.readouterr().err
+
+    def test_other_index_errors_stop_the_upload(self, tmp_path, monkeypatch):
+        import urllib.error
+
+        self._dist(tmp_path)
+
+        def server_error(base, v):
+            raise urllib.error.HTTPError("u", 503, "Unavailable", {}, None)
+
+        monkeypatch.setattr(cu, "index_files", server_error)
+        assert cu.main(["--before", "https://pypi.org", "0.1.5", str(tmp_path)]) == 1
+
+
+def test_workflow_checks_the_index_before_each_upload():
+    text = (REPO / ".github" / "workflows" / "publish.yml").read_text()
+    for job, index in (("publish-testpypi", "https://test.pypi.org"), ("publish-pypi", "https://pypi.org")):
+        body = text.split(f"\n  {job}:\n", 1)[1].split("\n  verify-testpypi:", 1)[0]
+        before = body.index(f"check_uploaded.py --before {index} ")
+        upload = body.index("pypa/gh-action-pypi-publish@")
+        after = body.index(f"check_uploaded.py {index} ")
+        assert before < upload < after

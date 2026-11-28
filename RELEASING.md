@@ -80,6 +80,14 @@ should come from there.
    `git tag -a v0.1.5 -m "v0.1.5" && git push origin v0.1.5`,
    then create the GitHub release from that tag.
 
+## If an upload stops halfway
+
+Open the failed run and click **Re-run failed jobs**. That re-uses the files
+the run already built, skips the ones that reached the index and uploads the
+rest. A brand-new run of the same version builds new files, so it stops before
+uploading anything if the index already has some of that version; use the
+next version number instead (for example `0.1.5rc2`, or `0.1.6` on PyPI).
+
 ## Checks before a real release
 
 - A TestPyPI release candidate of the same code installed and ran (above).

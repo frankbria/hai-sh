@@ -30,7 +30,13 @@ from packaging.version import InvalidVersion, Version
 
 PYPROJECT_RE = re.compile(r'^version = "([^"\n]+)"$', re.MULTILINE)
 INIT_RE = re.compile(r'^__version__ = "([^"\n]+)"$', re.MULTILINE)
-FENCE_RE = re.compile(r"^(```|~~~).*?^\1[ \t]*$", re.MULTILINE | re.DOTALL)
+# A Markdown code fence: three or more backticks or tildes (indented up to
+# three spaces), closed by a line of at least as many of the same character,
+# or running to the end of the file when left open (as CommonMark renders it).
+FENCE_RE = re.compile(
+    r"^ {0,3}(?P<fence>(?P<ch>[`~])(?P=ch){2,})[^\n]*\n.*?(?:^ {0,3}(?P=fence)(?P=ch)*[ \t]*$|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 class ReleaseError(Exception):
