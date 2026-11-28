@@ -63,6 +63,9 @@ Not yet published to PyPI.
   Warns when a model would use over 70% of RAM.
 - CI runs the tests on Linux and macOS, Python 3.9 and 3.13, plus a job with
   the newest dependency versions.
+- A Publish workflow, started by hand, that uploads to TestPyPI or PyPI with
+  trusted publishing (no stored token). A TestPyPI run installs the uploaded
+  wheel back on Linux and macOS before it passes. See RELEASING.md.
 
 ### Fixed
 
@@ -75,6 +78,10 @@ Not yet published to PyPI.
 - The Ctrl+X Ctrl+H binding failed on any reply containing a double quote,
   such as `grep -rn "TODO" .`: it pasted the JSON into Python source, which
   read JSON's `\"` as a Python escape. It now passes the JSON on stdin.
+- `hai-install-shell --version` reported 0.1.4 whatever version was
+  installed; it now reports the installed version.
+- The model catalog (`hai_sh/data/`) is now listed as a package, so newer
+  setuptools versions keep shipping it (they warned they would drop it).
 - `hai setup` writes its config with mode 600 from the start (it may hold API
   keys) instead of tightening the mode after writing.
 - `hai-model use` leaves the config alone, with a clear message, when the file
