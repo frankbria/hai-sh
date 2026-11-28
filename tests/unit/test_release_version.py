@@ -300,6 +300,7 @@ def test_check_uploaded_ignores_publish_attestations(tmp_path, monkeypatch):
         ("```\n<!--\n```\n## v0.1.5 (2026-12-01)\n", True),
         ("<!-- ``` -->\n## v0.1.5\n", True),
         ("```\n<!--\n## v0.1.5\n```\n", False),
+        ("<!-- draft -->## v0.1.5\n", False),
     ],
 )
 def test_changelog_gate_reads_fences_and_comments_in_order(tmp_path, changelog, found):

@@ -123,7 +123,11 @@ def prepare(root, target, requested):
         if version.is_devrelease:
             raise ReleaseError(f"{current} is a dev release, which doesn't go to PyPI")
         # Headings inside code fences or HTML comments don't render as sections.
-        changelog = HIDDEN_RE.sub("", (root / "CHANGELOG.md").read_text())
+        # Blank them out rather than delete them, so text around a hidden
+        # part stays where it was ("<!-- x -->## v1" doesn't become a heading).
+        changelog = HIDDEN_RE.sub(
+            lambda m: re.sub(r"[^\n]", " ", m.group(0)), (root / "CHANGELOG.md").read_text()
+        )
         if not re.search(rf"^## v{re.escape(current)}(?=[ \t]|$)", changelog, re.MULTILINE):
             raise ReleaseError(f'CHANGELOG.md has no "## v{current}" section')
         return current
