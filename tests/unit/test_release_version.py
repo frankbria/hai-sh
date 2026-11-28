@@ -279,3 +279,15 @@ def test_check_uploaded_retries_a_stalled_read(tmp_path, monkeypatch):
     monkeypatch.setattr(cu, "index_files", index)
     monkeypatch.setattr(cu.time, "sleep", lambda s: None)
     assert cu.main(["https://pypi.org", "0.1.5", str(tmp_path)]) == 0
+
+
+def test_check_uploaded_ignores_publish_attestations(tmp_path, monkeypatch):
+    """gh-action-pypi-publish leaves NAME.publish.attestation files in dist/."""
+    import hashlib
+
+    (tmp_path / "a-1.0-py3-none-any.whl").write_bytes(b"built")
+    (tmp_path / "a-1.0-py3-none-any.whl.publish.attestation").write_bytes(b"{}")
+    digest = hashlib.sha256(b"built").hexdigest()
+    monkeypatch.setattr(cu, "index_files", lambda base, v: {"a-1.0-py3-none-any.whl": digest})
+    monkeypatch.setattr(cu.time, "sleep", lambda s: pytest.fail("should not wait"))
+    assert cu.main(["https://pypi.org", "1.0", str(tmp_path)]) == 0

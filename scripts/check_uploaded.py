@@ -32,6 +32,13 @@ ATTEMPTS = 10
 WAIT_S = 30
 
 
+def distributions(dist):
+    """The wheels and sdists in dist/. The publish action writes a
+    NAME.publish.attestation file beside each one, which the index's JSON
+    doesn't list as a file, so those are left out."""
+    return sorted(p for p in dist.iterdir() if p.is_file() and p.name.endswith((".whl", ".tar.gz")))
+
+
 def index_files(base, version):
     url = f"{base.rstrip('/')}/pypi/hai-sh/{version}/json"
     with urllib.request.urlopen(url, timeout=30) as resp:
@@ -92,9 +99,9 @@ def main(argv):
         print("usage: check_uploaded.py [--before] https://INDEX VERSION DIST_DIR", file=sys.stderr)
         return 2
     base, version, dist = argv[0], argv[1], Path(argv[2])
-    built = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in dist.iterdir() if p.is_file()}
+    built = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in distributions(dist)}
     if not built:
-        print(f"check_uploaded: {dist} is empty", file=sys.stderr)
+        print(f"check_uploaded: {dist} has no .whl or .tar.gz files", file=sys.stderr)
         return 1
     if before:
         return check_before(base, version, built)
