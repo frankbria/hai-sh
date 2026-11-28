@@ -301,6 +301,8 @@ def test_check_uploaded_ignores_publish_attestations(tmp_path, monkeypatch):
         ("<!-- ``` -->\n## v0.1.5\n", True),
         ("```\n<!--\n## v0.1.5\n```\n", False),
         ("<!-- draft -->## v0.1.5\n", False),
+        ("Hide drafts with `<!--`.\n\n## v0.1.5\n", True),
+        ("```python\n## v0.1.5\n```\n", False),
     ],
 )
 def test_changelog_gate_reads_fences_and_comments_in_order(tmp_path, changelog, found):
@@ -310,3 +312,14 @@ def test_changelog_gate_reads_fences_and_comments_in_order(tmp_path, changelog, 
     else:
         with pytest.raises(rv.ReleaseError, match='no "## v0.1.5" section'):
             rv.prepare(root, "pypi", "")
+
+
+def test_check_uploaded_fails_on_a_file_this_run_didnt_build(tmp_path, monkeypatch, capsys):
+    import hashlib
+
+    (tmp_path / "a.whl").write_bytes(b"built")
+    digest = hashlib.sha256(b"built").hexdigest()
+    monkeypatch.setattr(cu, "index_files", lambda base, v: {"a.whl": digest, "a-linux.whl": "x"})
+    monkeypatch.setattr(cu.time, "sleep", lambda s: pytest.fail("should not wait"))
+    assert cu.main(["https://pypi.org", "0.1.5", str(tmp_path)]) == 1
+    assert "a-linux.whl is on the index but this run didn't build it" in capsys.readouterr().err

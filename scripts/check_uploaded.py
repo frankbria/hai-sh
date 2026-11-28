@@ -15,7 +15,8 @@ yet. A file that is there must be the one in dist/, and the index may hold no
 file for the version that this run didn't build.
 
 Without --before it runs after the upload: every file in dist/ must be on the
-index with the same sha256. It retries for up to about five minutes while the
+index with the same sha256, and the index may hold no other file for the
+version. It retries for up to about five minutes while the
 index catches up.
 """
 
@@ -67,6 +68,11 @@ def compare(built, served):
     return problems
 
 
+def extras(built, served):
+    """Files the index has for this version that this run didn't build."""
+    return [f"{name} is on the index but this run didn't build it" for name in sorted(set(served) - set(built))]
+
+
 def check_before(base, version, built):
     try:
         served = served_before(base, version)
@@ -75,7 +81,7 @@ def check_before(base, version, built):
         return 1
     already = {name: digest for name, digest in served.items() if name in built}
     problems = compare({n: built[n] for n in already}, already)
-    problems += [f"{name} is on the index but this run didn't build it" for name in sorted(set(served) - set(built))]
+    problems += extras(built, served)
     if problems:
         for p in problems:
             print(f"check_uploaded: {p}", file=sys.stderr)
@@ -108,15 +114,16 @@ def main(argv):
     problems = ["not checked yet"]
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            problems = compare(built, index_files(base, version))
+            served = index_files(base, version)
+            problems = compare(built, served) + extras(built, served)
         except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
             problems = [f"couldn't read the index: {e}"]
         if not problems:
             for name in sorted(built):
                 print(f"ok: {name} {built[name]}")
             return 0
-        # A different file that is already there won't change; stop at once.
-        if any("has sha256" in p for p in problems):
+        # A different or extra file that is already there won't go away.
+        if any("has sha256" in p or "didn't build" in p for p in problems):
             break
         if attempt < ATTEMPTS:
             print(f"try {attempt}: {problems[0]}; waiting {WAIT_S}s")

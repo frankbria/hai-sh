@@ -39,10 +39,14 @@ FENCE_RE = re.compile(
 )
 # An HTML comment, or one left open to the end of the file.
 COMMENT_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
-# Both in one pass, so whichever starts first wins, as when Markdown renders:
-# backticks inside a comment open no fence, and <!-- inside a fence opens no
-# comment.
-HIDDEN_RE = re.compile(f"{COMMENT_RE.pattern}|{FENCE_RE.pattern}", re.MULTILINE | re.DOTALL)
+# An inline code span on one line: `x`, ``x``, and so on.
+SPAN_RE = re.compile(r"(?P<tick>`+)(?!`)[^\n]*?(?<!`)(?P=tick)(?!`)")
+# All in one pass, so whichever starts first wins, as when Markdown renders:
+# backticks inside a comment open no fence, and <!-- inside a fence or a code
+# span opens no comment.
+HIDDEN_RE = re.compile(
+    f"{SPAN_RE.pattern}|{COMMENT_RE.pattern}|{FENCE_RE.pattern}", re.MULTILINE | re.DOTALL
+)
 
 
 class ReleaseError(Exception):
