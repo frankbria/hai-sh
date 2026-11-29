@@ -1593,3 +1593,25 @@ def test_directory_memory_can_be_switched_off(tmp_path, monkeypatch):
     manager.save_all()
     assert not (project / ".hai").exists()
     assert manager.directory.patterns == []
+
+
+@pytest.mark.unit
+def test_hai_dir_gitignore_keeps_the_key_and_history_private(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert _memory_key() is not None
+    rules = (tmp_path / ".hai" / ".gitignore").read_text().split()
+    assert {"memory.key", "sessions/", "preferences.json"} <= set(rules)
+    assert "config.yaml" not in rules  # dotfiles repos may track the config
+
+
+@pytest.mark.unit
+def test_existing_hai_dir_gitignore_is_left_alone(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / ".gitignore").write_text("mine\n")
+    _memory_key()
+    assert (tmp_path / ".hai" / ".gitignore").read_text() == "mine\n"

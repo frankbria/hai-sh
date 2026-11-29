@@ -119,6 +119,23 @@ def _read_key(path: Path) -> Optional[bytes]:
     return key if len(key) == 32 else None
 
 
+# hai's private files in ~/.hai, for a dotfiles repository rooted at home
+_HAI_DIR_PRIVATE = ("memory.key", "sessions/", ".sessions.lock", "preferences.json", ".last_cleanup", "cache/")
+
+
+def _ignore_private_files(hai_dir: Path) -> None:
+    """Create ~/.hai/.gitignore for hai's private files, unless there is one:
+    with home in a dotfiles repository, `git add -A` mustn't pick up the key
+    or the command history (config.yaml stays trackable)."""
+    gitignore = hai_dir / ".gitignore"
+    try:
+        fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    except OSError:
+        return  # there is one already (the user's), or it can't be made
+    with os.fdopen(fd, "w") as f:
+        f.write("# hai's private files\n" + "\n".join(_HAI_DIR_PRIVATE) + "\n")
+
+
 def _memory_key() -> Optional[bytes]:
     """
     This user's key for signing project memory files (~/.hai/memory.key,
@@ -130,6 +147,7 @@ def _memory_key() -> Optional[bytes]:
         return key  # an empty or damaged key file isn't used
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _ignore_private_files(path.parent)
         # Write the key in full under a temporary name, then link it into
         # place: another hai never sees a partly written key.
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-key-")
