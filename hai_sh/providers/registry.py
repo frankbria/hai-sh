@@ -44,8 +44,14 @@ class ProviderRegistry:
         if name in self._lazy and name not in self._providers:
             import importlib
 
-            module, class_name = self._lazy.pop(name)
-            self._providers[name] = getattr(importlib.import_module(module), class_name)
+            module, class_name = self._lazy[name]
+            # The registration stays until the import works, so a failed
+            # import can be retried and the name isn't lost
+            provider_class = getattr(importlib.import_module(module), class_name)
+            if not (isinstance(provider_class, type) and issubclass(provider_class, BaseLLMProvider)):
+                raise ValueError(f"{class_name} must inherit from BaseLLMProvider")
+            self._providers[name] = provider_class
+            self._lazy.pop(name, None)
 
     def register(
         self, name: str, provider_class: Type[BaseLLMProvider]

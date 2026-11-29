@@ -81,3 +81,24 @@ def test_memory_operations_are_under_20ms(tmp_path, monkeypatch):
         manager.save_all()
         best = min(best, time.perf_counter() - start)
     assert best < 0.02
+
+
+@pytest.mark.unit
+def test_a_failed_lazy_import_keeps_the_registration():
+    from hai_sh.providers.registry import ProviderRegistry
+
+    registry = ProviderRegistry()
+    registry.register_lazy("broken", "hai_sh.does_not_exist", "Nope")
+    with pytest.raises(ImportError):
+        registry.get("broken")
+    assert registry.is_registered("broken")
+
+
+@pytest.mark.unit
+def test_a_lazy_class_must_be_a_provider():
+    from hai_sh.providers.registry import ProviderRegistry
+
+    registry = ProviderRegistry()
+    registry.register_lazy("notprovider", "hai_sh.redaction", "redact_sensitive_output")
+    with pytest.raises(ValueError, match="BaseLLMProvider"):
+        registry.get("notprovider")
