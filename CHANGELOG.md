@@ -72,7 +72,7 @@ Not yet published to PyPI.
 - **Shell history context** (#39): bash `HISTTIMEFORMAT` timestamp lines
   (`#1700000000`) are no longer sent as commands; a multi-line zsh command is
   one entry; `$HISTFILE` is used when the shell exports it; only the last
-  256 KiB of the history file is read, so a 200,000-line history takes a few
+  64 KiB of the history file is read, so a 200,000-line history takes a few
   milliseconds instead of ~450 ms; and a command holding anything the output
   redactor hides (API keys, GitHub tokens, `user:pass@` URLs) or `-u user:pass`
   is filtered out before it can reach the model.

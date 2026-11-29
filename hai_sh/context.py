@@ -1113,9 +1113,9 @@ def _is_sensitive_command(command: str) -> bool:
 _BASH_TIMESTAMP = re.compile(r"#\d+$")
 
 # Only this much of the end of a history file is read. The newest commands are
-# at the end, and 256 KiB holds thousands of them, far more than the 100 that
-# history_length allows, while keeping a 100k-line history well under 100ms.
-HISTORY_TAIL_BYTES = 256 * 1024
+# at the end, and 64 KiB holds over a thousand typical ones, far more than the
+# 100 that history_length allows, so any history is collected in a few ms.
+HISTORY_TAIL_BYTES = 64 * 1024
 
 
 def _read_history_tail(path: Path, max_bytes: int = HISTORY_TAIL_BYTES) -> str:
