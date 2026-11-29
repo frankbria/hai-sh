@@ -67,6 +67,14 @@ Not yet published to PyPI.
   trusted publishing (no stored token). A TestPyPI run installs the uploaded
   wheel back on Linux and macOS before it passes. See RELEASING.md.
 
+- **File listing follows the request** (#41): the listing in the prompt is
+  now filtered by the query (it never was), with request words of 3+ letters
+  that aren't stopwords, and language words matched to extensions ("python"
+  → `.py`). A query that matches no file keeps the plain listing. Scanning
+  stops at 1,000 entries, breadth-first, and only listed files are stat'ed:
+  a project with a 50,000-file `node_modules` took ~860 ms per query at the
+  default depth of 1 and now takes ~3 ms.
+
 - **Git context lists what changed** (#42): the prompt now names the dirty
   files under "Staged", "Unstaged" and "Untracked" (five per list, then
   "+N more") and the newest three stashes with their descriptions. Paths with
