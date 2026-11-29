@@ -1343,26 +1343,27 @@ def run_collectors(
         except Exception as e:  # a broken source must not break the request
             outcomes[name] = (False, e)
 
-    started = []
-    if parallel and len(collectors) > 1:
-        try:
-            for name, fn in collectors.items():
-                thread = threading.Thread(target=run, args=(name, fn), daemon=True, name=f"hai-{name}")
+    started: list[tuple[str, threading.Thread]] = []
+    if parallel and collectors:
+        # Even a single source runs in a thread, so the time limit holds
+        for name, fn in collectors.items():
+            thread = threading.Thread(target=run, args=(name, fn), daemon=True, name=f"hai-{name}")
+            try:
                 thread.start()
-                started.append((name, thread))
-        except RuntimeError:
-            started = []  # couldn't start threads: run them here instead
-    if started and len(started) == len(collectors):
-        deadline = time.monotonic() + timeout
-        for name, thread in started:
-            thread.join(max(0.0, deadline - time.monotonic()))
-            if thread.is_alive():
-                report["timed_out"].append(name)
-    else:
+            except RuntimeError:
+                break  # couldn't start more threads: the rest run here
+            started.append((name, thread))
+    started_names = {name for name, _ in started}
+    if len(started) < len(collectors):
         report["mode"] = "sequential"
         for name, fn in collectors.items():
-            if name not in outcomes:
+            if name not in started_names:
                 run(name, fn)
+    deadline = time.monotonic() + timeout
+    for name, thread in started:
+        thread.join(max(0.0, deadline - time.monotonic()))
+        if thread.is_alive():
+            report["timed_out"].append(name)
 
     for name in collectors:
         if name in report["timed_out"] or name not in outcomes:

@@ -125,3 +125,41 @@ def test_a_slow_source_no_longer_holds_up_the_request(monkeypatch, tmp_path):
 
     assert elapsed(False) >= 1.0
     assert elapsed(True) < 0.8
+
+
+@pytest.mark.unit
+def test_a_single_slow_collector_is_bounded_too():
+    release = threading.Event()
+
+    def stuck():
+        release.wait(5)
+        return "late"
+
+    start = time.perf_counter()
+    results, report = run_collectors({"git": stuck}, timeout=0.1)
+    release.set()
+    assert results == {}
+    assert report["timed_out"] == ["git"]
+    assert time.perf_counter() - start < 0.5
+
+
+@pytest.mark.unit
+def test_partial_thread_start_failure_does_not_rerun_started_sources(monkeypatch):
+    real_start = threading.Thread.start
+    calls = {"git": 0}
+    started = []
+
+    def start_once(self):
+        if started:
+            raise RuntimeError("can't start new thread")
+        started.append(self)
+        return real_start(self)
+
+    def git():
+        calls["git"] += 1
+        return "G"
+
+    monkeypatch.setattr("hai_sh.prompt.threading.Thread.start", start_once)
+    results, report = run_collectors({"git": git, "env": lambda: "E"}, timeout=1.0)
+    assert results == {"git": "G", "env": "E"}
+    assert calls["git"] == 1
