@@ -3,10 +3,8 @@ Tests for context collection functionality.
 """
 
 import os
-import stat
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -1389,3 +1387,108 @@ def test_get_file_listing_context_handles_permission_errors(tmp_path, monkeypatc
     assert "files" in result
     assert "error" in result
     assert "directory" in result
+
+
+# ============================================================================
+# File listing: relevance from the user's query, large directories (#41)
+# ============================================================================
+
+
+@pytest.mark.unit
+def test_natural_language_query_matches_by_extension_not_short_words():
+    files = [{'name': n, 'type': 'file'} for n in ["README.md", "main.py", "Makefile", "setup.py"]]
+    result = _filter_files_by_relevance(files, "show me the python files", 20)
+    assert [f['name'] for f in result] == ["main.py", "setup.py"]
+
+
+@pytest.mark.unit
+def test_query_matching_no_file_keeps_the_plain_listing():
+    files = [{'name': n, 'type': 'file'} for n in ["a.txt", "b.txt", "c.txt"]]
+    assert _filter_files_by_relevance(files, "list everything here", 2) == files[:2]
+
+
+@pytest.mark.unit
+def test_punctuation_in_the_query_is_ignored():
+    files = [{'name': n, 'type': 'file'} for n in ["config.yaml", "main.py"]]
+    result = _filter_files_by_relevance(files, "what's in config?", 20)
+    assert [f['name'] for f in result] == ["config.yaml"]
+
+
+@pytest.mark.unit
+def test_top_level_entries_come_before_nested_ones(tmp_path):
+    (tmp_path / "zeta.txt").write_text("z")
+    sub = tmp_path / "aaa"
+    sub.mkdir()
+    for i in range(30):
+        (sub / f"n{i:02d}.txt").write_text("n")
+
+    names = [f["name"] for f in get_file_listing_context(str(tmp_path), max_files=5, max_depth=1)["files"]]
+
+    assert names[:2] == ["aaa", "zeta.txt"]
+
+
+@pytest.mark.unit
+def test_huge_subdirectory_stops_the_scan_at_the_limit(tmp_path, monkeypatch):
+    from hai_sh import context as ctx
+
+    monkeypatch.setattr(ctx, "FILE_LISTING_SCAN_LIMIT", 100)
+    (tmp_path / "top.txt").write_text("t")
+    big = tmp_path / "node_modules"
+    big.mkdir()
+    for i in range(500):
+        (big / f"m{i}.js").write_text("")
+
+    context = get_file_listing_context(str(tmp_path), max_files=20, max_depth=1)
+
+    assert context["total_count"] == 100
+    assert context["truncated"] is True
+    assert context["scan_limited"] is True
+    assert {"node_modules", "top.txt"} <= {f["name"] for f in context["files"]}
+    assert "100+" in format_file_listing_context(context)
+
+
+@pytest.mark.unit
+def test_listing_a_directory_with_a_huge_subdirectory_is_under_30ms(tmp_path):
+    import time
+
+    for i in range(40):
+        (tmp_path / f"file{i}.py").write_text("x")
+    big = tmp_path / "node_modules"
+    big.mkdir()
+    for i in range(5000):
+        (big / f"m{i}.js").write_text("")
+
+    get_file_listing_context(str(tmp_path))  # warm the dentry cache
+    timings = []
+    for _ in range(5):
+        start = time.perf_counter()
+        get_file_listing_context(str(tmp_path), max_files=20, max_depth=1)
+        timings.append((time.perf_counter() - start) * 1000)
+    assert min(timings) < 30
+
+
+@pytest.mark.unit
+def test_only_listed_files_get_sizes(tmp_path):
+    for i in range(5):
+        (tmp_path / f"f{i}.txt").write_text("x" * i)
+    files = get_file_listing_context(str(tmp_path), max_files=3)["files"]
+    assert [f["size"] for f in files] == [0, 1, 2]
+    assert all(isinstance(f["modified"], float) for f in files)
+
+
+@pytest.mark.unit
+def test_collect_context_filters_the_file_listing_by_the_query(tmp_path, monkeypatch):
+    from hai_sh.prompt import collect_context
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("test_login.py", "main.py", "notes.txt"):
+        (tmp_path / name).write_text("x")
+    config = {"context": {
+        "include_file_listing": True, "include_git_state": False, "include_env_vars": False,
+        "include_history": False, "context_relevance_threshold": 0.0,
+    }}
+
+    listing = collect_context(config=config, query="run the login tests")["files"]["formatted"]
+
+    assert "test_login.py" in listing
+    assert "main.py" not in listing and "notes.txt" not in listing
