@@ -936,22 +936,6 @@ def main():
         memory_manager = MemoryManager(config)
         memory_manager.load_all()
 
-        # Collect context using smart context injection
-        # This includes memory, shell history, enhanced git, and relevance filtering
-        budget_report: dict = {}
-        context = collect_context(
-            config=config,
-            query=user_query,
-            memory_manager=memory_manager,
-            report=budget_report,
-        )
-        if not args.suggest_only:  # the shell binding reads stderr with stdout
-            for line in budget_warnings(budget_report, debug=debug_mode):
-                print(line, file=sys.stderr)
-
-        # Build system prompt with context
-        system_prompt = build_system_prompt(context)
-
         # Determine color settings for status messages
         use_colors = should_use_color() and not args.no_color
         if use_colors:
@@ -1010,6 +994,23 @@ def main():
             if choice is None:
                 return 1
             provider, provider_name = choice
+
+        # Collect context using smart context injection (memory, shell
+        # history, enhanced git, relevance filtering), sized for the provider
+        # that will answer
+        budget_report: dict = {}
+        context = collect_context(
+            config={**config, "provider": provider_name, "provider_priority": [provider_name]},
+            query=user_query,
+            memory_manager=memory_manager,
+            report=budget_report,
+        )
+        if not args.suggest_only:  # the shell binding reads stderr with stdout
+            for line in budget_warnings(budget_report, debug=debug_mode):
+                print(line, file=sys.stderr)
+
+        # Build system prompt with context
+        system_prompt = build_system_prompt(context)
 
         # Generate command using LLM
         if debug_mode:
