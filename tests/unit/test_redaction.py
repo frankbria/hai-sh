@@ -91,3 +91,19 @@ def test_long_letter_run_is_fast_for_the_url_pattern():
 def test_authorization_header_values_are_hidden(scheme):
     out = redact_sensitive_output(f"curl -H 'Authorization: {scheme} YTpwdw==' https://x")
     assert "YTpwdw" not in out
+
+
+@pytest.mark.unit
+def test_digest_header_is_hidden_to_the_end():
+    out = redact_sensitive_output('Authorization: Digest username="a", nonce="n123", response="abc123"\nnext line')
+    assert "abc123" not in out and "n123" not in out
+    assert out.endswith("next line")
+
+
+@pytest.mark.unit
+def test_proxy_user_credentials_are_sensitive():
+    from hai_sh.context import _is_sensitive_command
+
+    assert _is_sensitive_command("curl --proxy-user alice:" + "open" + "sesame42 https://x")
+    assert _is_sensitive_command("curl --proxy-user=alice:" + "open" + "sesame42 https://x")
+    assert _is_sensitive_command("curl -U alice:" + "open" + "sesame42 https://x")
