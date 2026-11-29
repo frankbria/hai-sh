@@ -108,29 +108,40 @@ def terminal_session_id() -> str:
 DEFAULT_DIRECTORY_MAX_SIZE_KB = 100
 
 
+def _read_key(path: Path) -> Optional[bytes]:
+    try:
+        key = bytes.fromhex(path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return key if len(key) == 32 else None
+
+
 def _memory_key() -> Optional[bytes]:
     """
     This user's key for signing project memory files (~/.hai/memory.key,
     mode 600), created on first use; None if it can't be read or made.
     """
     path = Path.home() / ".hai" / "memory.key"
-    try:
-        return bytes.fromhex(path.read_text().strip())
-    except (OSError, ValueError):
-        pass
+    key = _read_key(path)
+    if key is not None or path.exists():
+        return key  # an empty or damaged key file isn't used
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(os.urandom(32).hex())
-        return bytes.fromhex(path.read_text().strip())
-    except FileExistsError:  # another hai created it meanwhile
+        # Write the key in full under a temporary name, then link it into
+        # place: another hai never sees a partly written key.
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-key-")
         try:
-            return bytes.fromhex(path.read_text().strip())
-        except (OSError, ValueError):
-            return None
-    except (OSError, ValueError):
+            with os.fdopen(fd, "w") as f:
+                f.write(os.urandom(32).hex())
+            try:
+                os.link(tmp, path)
+            except FileExistsError:  # another hai made one meanwhile
+                pass
+        finally:
+            os.unlink(tmp)
+    except OSError:
         return None
+    return _read_key(path)
 
 
 def _signature(key: bytes, data: dict[str, Any]) -> str:
@@ -448,7 +459,10 @@ class DirectoryMemory:
         context_file = directory / ".hai" / "context.json"
 
         try:
-            data = json.loads(context_file.read_text())
+            # A file bigger than hai would write isn't hai's; don't parse it
+            if context_file.stat().st_size > self.max_size_bytes + 1024:
+                return
+            data = json.loads(context_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
         if not isinstance(data, dict):
@@ -456,8 +470,11 @@ class DirectoryMemory:
 
         key = _memory_key()
         signature = data.pop("signature", None)
-        if key is None or not isinstance(signature, str) or not hmac.compare_digest(
-            signature, _signature(key, data)
+        if (
+            key is None
+            or not isinstance(signature, str)
+            or not signature.isascii()
+            or not hmac.compare_digest(signature, _signature(key, data))
         ):
             return
 
@@ -482,11 +499,12 @@ class DirectoryMemory:
             return
         hai_dir = directory / ".hai"
         try:
+            # A checkout can't point hai's writes elsewhere with a symlink
+            if hai_dir.is_symlink():
+                return
             hai_dir.mkdir(exist_ok=True)
-            gitignore = hai_dir / ".gitignore"
-            if not gitignore.exists():
-                # Keeps hai's files out of `git status` and out of commits
-                gitignore.write_text("*\n")
+            if not self._ensure_gitignored(hai_dir / ".gitignore"):
+                return
         except OSError:
             # Can't create directory (permissions or .hai is a file), skip saving
             return
@@ -503,7 +521,8 @@ class DirectoryMemory:
                 "last_updated": self.last_updated,
             }
             data["signature"] = _signature(key, {k: v for k, v in data.items()})
-            if len(json.dumps(data)) <= self.max_size_bytes or not self.patterns:
+            size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+            if size <= self.max_size_bytes or not self.patterns:
                 break
             self.patterns = self.patterns[1:]  # oldest first
 
@@ -512,6 +531,30 @@ class DirectoryMemory:
         except OSError:
             # Can't write, ignore
             pass
+
+    @staticmethod
+    def _ensure_gitignored(gitignore: Path) -> bool:
+        """
+        Make .hai/.gitignore keep context.json out of git: create it with "*",
+        or add "context.json" to one the project already has. False if that
+        can't be done safely (a symlink, say), and then nothing is saved.
+        """
+        if gitignore.is_symlink():
+            return False
+        try:
+            fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        except FileExistsError:
+            try:
+                content = gitignore.read_text()
+            except OSError:
+                return False
+            if not {"*", "context.json", "/context.json"} & {ln.strip() for ln in content.splitlines()}:
+                with open(gitignore, "a") as f:
+                    f.write(("\n" if content and not content.endswith("\n") else "") + "context.json\n")
+            return True
+        with os.fdopen(fd, "w") as f:
+            f.write("*\n")  # keeps hai's files out of `git status` and commits
+        return True
 
     def add_pattern(self, command: str) -> None:
         """
@@ -574,10 +617,9 @@ class DirectoryMemory:
 
         # Limit search depth
         for _ in range(20):
-            if (current / ".git").exists():
-                return current
-            # ~/.hai is hai's own config directory, not a project marker
-            if (current / ".hai").is_dir() and current != home:
+            # Home isn't a project (not even with a dotfiles .git): its .hai
+            # is hai's own config directory
+            if current != home and ((current / ".git").exists() or (current / ".hai").is_dir()):
                 return current
 
             parent = current.parent
