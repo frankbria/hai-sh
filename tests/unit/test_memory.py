@@ -4,6 +4,7 @@ Tests for the memory system (session, directory, persistent).
 
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -1561,3 +1562,34 @@ class TestProjectMemoryGitSafety4:
         assert patterns[-1] == "newest"
         assert len(patterns) > 50
         assert (repo / ".hai" / "context.json").stat().st_size <= 10 * 1024
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS rejects non-UTF-8 names")
+def test_non_utf8_project_directory_does_not_crash_saving(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    project = Path(os.fsdecode(os.path.join(os.fsencode(tmp_path), b"proj\xff")))
+    (project / ".git").mkdir(parents=True)
+    monkeypatch.chdir(project)
+    manager = MemoryManager()
+    manager.load_all()
+    manager.update_memory("q", "pytest", "", True)
+    manager.save_all()  # must not raise
+
+
+@pytest.mark.unit
+def test_directory_memory_can_be_switched_off(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    project = tmp_path / "proj"
+    (project / ".git").mkdir(parents=True)
+    monkeypatch.chdir(project)
+    manager = MemoryManager({"memory": {"directory_enabled": False}})
+    manager.load_all()
+    manager.update_memory("q", "pytest", "", True)
+    manager.save_all()
+    assert not (project / ".hai").exists()
+    assert manager.directory.patterns == []

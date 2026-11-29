@@ -537,6 +537,13 @@ class DirectoryMemory:
         key = _memory_key()
         if key is None:
             return
+        try:
+            self._save_signed(directory, key)
+        except (OSError, ValueError):
+            # e.g. a directory name that isn't valid UTF-8 can't be signed
+            return
+
+    def _save_signed(self, directory: Path, key: bytes) -> None:
         hai_dir = directory / ".hai"
         try:
             # A checkout can't point hai's writes elsewhere with a symlink
@@ -578,8 +585,8 @@ class DirectoryMemory:
 
         try:
             _write_private_json(hai_dir / "context.json", data)
-        except OSError:
-            # Can't write, ignore
+        except (OSError, ValueError):
+            # Can't write (or a name that isn't valid text): ignore
             pass
 
     @staticmethod
@@ -934,6 +941,7 @@ class MemoryManager:
 
         self.enabled = memory_config.get("enabled", True)
         self.session_enabled = memory_config.get("session_enabled", True)
+        self.directory_enabled = memory_config.get("directory_enabled", True)
 
         def setting(name: str, old_name: Optional[str], default: int, low: int, high: int) -> int:
             # A name this class used to read can only come from the user's
@@ -985,7 +993,7 @@ class MemoryManager:
         try:
             cwd = Path.cwd()
             project_root = self.directory.find_project_root(cwd)
-            if project_root:
+            if project_root and self.directory_enabled:
                 self._working_dir = project_root
                 self.directory.load(project_root)
             else:
@@ -1060,7 +1068,7 @@ class MemoryManager:
             self.session.add_interaction(query, command, result, success)
 
         # Update directory patterns (only successful commands)
-        if success:
+        if success and self.directory_enabled:
             self.directory.add_pattern(command)
 
         # Update preferences
