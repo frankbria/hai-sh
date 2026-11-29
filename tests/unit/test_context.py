@@ -1530,3 +1530,34 @@ def test_unfiltered_header_is_unchanged(tmp_path):
     formatted = format_file_listing_context(get_file_listing_context(str(tmp_path), query="list everything"))
 
     assert f"Files in {tmp_path} (2 items):" in formatted
+
+
+@pytest.mark.unit
+def test_non_ascii_query_words_match_file_names():
+    files = [{'name': n, 'type': 'file'} for n in ["a.txt", "東京設計.md", "b.txt"]]
+    result = _filter_files_by_relevance(files, "find 東京設計", 20)
+    assert [f['name'] for f in result] == ["東京設計.md"]
+
+
+@pytest.mark.unit
+def test_match_count_from_a_capped_scan_is_marked_approximate():
+    context = {
+        "directory": "/p", "files": [{"name": "main.py", "type": "file", "size": 1}],
+        "total_count": 10, "truncated": True, "scan_limited": True, "matched_count": 1,
+    }
+    assert "Files in /p (1+ of 10+ items match the request):" in format_file_listing_context(context)
+
+
+@pytest.mark.unit
+def test_scan_reads_no_more_than_the_limit(tmp_path, monkeypatch):
+    from hai_sh import context as ctx
+
+    monkeypatch.setattr(ctx, "FILE_LISTING_SCAN_LIMIT", 5)
+    for i in range(5):
+        (tmp_path / f"f{i}.txt").write_text("x")
+
+    context = get_file_listing_context(str(tmp_path), max_depth=0)
+
+    # Exactly the limit, all read: nothing was left unread.
+    assert context["total_count"] == 5
+    assert context["scan_limited"] is False

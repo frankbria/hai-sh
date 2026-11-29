@@ -781,7 +781,7 @@ def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[di
         return list(files)
 
     words = [
-        w for w in re.findall(r"[a-z0-9_]+", query_lower)
+        w for w in re.findall(r"\w+", query_lower)
         if len(w) >= 3 and w not in _QUERY_STOPWORDS
     ]
     scored_files = []
@@ -902,6 +902,7 @@ def get_file_listing_context(
                 with os.scandir(path) as entries:
                     for entry in entries:
                         if scanned >= FILE_LISTING_SCAN_LIMIT:
+                            # One entry past the limit: the directory has more.
                             scan_limited = True
                             break
                         scanned += 1
@@ -1000,7 +1001,8 @@ def format_file_listing_context(context: dict[str, Any]) -> str:
 
     # Header
     if matched is not None:
-        header = f"Files in {directory} ({matched} of {total_shown} items match the request"
+        matched_shown = f"{matched}+" if context.get("scan_limited") else str(matched)
+        header = f"Files in {directory} ({matched_shown} of {total_shown} items match the request"
         if len(files) < matched:
             header += f", showing {len(files)}"
         lines.append(header + "):")
