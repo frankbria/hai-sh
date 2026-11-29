@@ -814,6 +814,28 @@ Git: feature-branch, 3 uncommitted changes, 2 staged files
 
 ---
 
+### Shell session: `include_aliases`, `env_include`, `env_exclude`
+
+```yaml
+context:
+  include_aliases: true          # your aliases, from the shell integration
+  env_include: ["VIRTUAL_ENV", "NODE_ENV", "MY_APP_*"]  # session variables to show
+  env_exclude: ["KUBECONFIG"]    # never show these
+```
+
+hai runs as its own process, so it can't see your aliases. The bash and zsh
+integrations pass them (the output of `alias`) every time you run `hai` or
+press the key binding. The prompt shows up to ten, those your request names
+first, marked as working only in your shell. Aliases whose value looks like
+it holds a secret are left out.
+
+Session variables (`Session: VIRTUAL_ENV=..., EDITOR=...`) come from
+`env_include` (glob patterns; by default `VIRTUAL_ENV`, `CONDA_DEFAULT_ENV`,
+`PYENV_VERSION`, `NODE_ENV`, `NVM_BIN`, `GOPATH`, `JAVA_HOME`, `EDITOR`,
+`VISUAL`, `PAGER`, `LANG`, `TERM`, `TMUX`, `KUBECONFIG`, `DOCKER_HOST`) minus `env_exclude`. Variables that look sensitive (keys,
+tokens, passwords, cloud credentials) are never shown, whatever the
+patterns say. Values are cut to 100 characters and redacted.
+
 ### More context settings
 
 | Setting | Default | What it does |

@@ -2,6 +2,15 @@
 
 This directory contains shell integration scripts that provide keyboard shortcuts and enhanced functionality for hai-sh.
 
+## Aliases
+
+Both scripts define a small `hai` function that runs the real `hai` with
+your shell's aliases in `HAI_SHELL_ALIASES` (hai is a separate process and
+can't see them otherwise); the key binding passes them too. hai shows a few
+of them to the model and leaves out any that look like they hold a secret.
+Set `context.include_aliases: false` in `~/.hai/config.yaml` to turn this
+off.
+
 ## Bash Integration
 
 The bash integration provides a keyboard shortcut to trigger hai-sh directly from your bash command line.

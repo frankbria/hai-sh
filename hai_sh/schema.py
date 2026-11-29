@@ -243,6 +243,18 @@ class ContextConfig(BaseModel):
         default=True,
         description="Include environment variables",
     )
+    include_aliases: bool = Field(
+        default=True,
+        description="Include your shell aliases (passed by the shell integration) in context",
+    )
+    env_include: Optional[list[str]] = Field(
+        default=None,
+        description="Glob patterns of session variables to show (default: VIRTUAL_ENV, EDITOR, LANG, ...)",
+    )
+    env_exclude: list[str] = Field(
+        default_factory=list,
+        description="Glob patterns of variables never to show (sensitive ones never are)",
+    )
     include_git_state: bool = Field(
         default=True,
         description="Include git repository state",
