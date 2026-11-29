@@ -915,3 +915,15 @@ def test_window_cut_is_decided_from_the_same_read(monkeypatch, tmp_path):
     monkeypatch.setattr(ctx, "_read_history_window", read_then_grow)
 
     assert get_shell_history(length=10)["commands"] == ["untimed one", "timed two"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("flag", ["-'u'", '-"u"', "'-'u"])
+def test_quotes_inside_the_flag_do_not_hide_it(flag):
+    assert _is_sensitive_command("curl " + flag + " alice:" + "open" + "sesame42 https://x")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command", ["docker run -u 1000:1000 alpine id", "podman run --user=0:0 img", "sudo -u 33 ls"])
+def test_numeric_uid_gid_is_not_a_credential(command):
+    assert not _is_sensitive_command(command)

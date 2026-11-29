@@ -1062,7 +1062,7 @@ def _has_inline_basic_auth(command: str) -> bool:
     cluster ending in u (-su) takes the next word, as curl does.
     """
     # Splitting is slow (pure Python); most commands can't hold the flag.
-    if not _MAYBE_USER_FLAG.search(command):
+    if not _MAYBE_USER_FLAG.search(command.replace("'", "").replace('"', "")):
         return False
     # The shell drops a backslash-newline (line continuation) before parsing.
     command = command.replace("\\\n", "")
@@ -1078,7 +1078,8 @@ def _has_inline_basic_auth(command: str) -> bool:
         else:
             glued = re.fullmatch(r"-[A-Za-z]*u(.+)", word)
             value = glued.group(1) if glued else ""
-        if ":" in value:
+        # A numeric uid:gid (docker run -u 1000:1000) isn't a password.
+        if ":" in value and not re.fullmatch(r"\d+:\d+", value):
             return True
     return False
 
