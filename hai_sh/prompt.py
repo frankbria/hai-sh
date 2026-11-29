@@ -1449,10 +1449,15 @@ def collect_context(
             max_depth=file_max_depth,
             show_hidden=file_show_hidden,
             query=query or None,
+            summary_top=context_config.get("summary_top", 5),
         ))
 
     def collect_history() -> str:
-        return ctx.format_shell_history(ctx.get_shell_history(length=history_length))
+        return ctx.format_shell_history(ctx.get_shell_history(
+            length=history_length,
+            summary_window=context_config.get("history_summary_window", 100),
+            summary_top=context_config.get("summary_top", 5),
+        ))
 
     collectors = {}
     if include_git:

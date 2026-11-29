@@ -86,6 +86,21 @@ Not yet published to PyPI.
   holding up the request (a 1 s git call now costs 0.3–0.5 s, not 1 s).
   `context.parallel_collection: false` goes back to one after another.
 
+- **v0.2 settings are checked and documented** (#52): a `context` or
+  `memory` value of the wrong type or out of range is reported at startup
+  and replaced by its default, and an unknown key there (a typo) is
+  reported. Before, the CLI used whatever it found. New configs from
+  `hai --init` include the context and memory sections, and
+  CONFIGURATION.md documents every context setting.
+
+- **Long context is summarised** (#49): a run of the same command in
+  history is one line (`git status (×3)`), the 100 commands before the
+  newest ones are summed up by program
+  (`Earlier (100 commands): git 34, pytest 12, ...`), and a cut file listing
+  says what it left out (`… not shown: 230 entries (180 .js, 40 .md, ...)`).
+  `context.history_summary_window` (0 turns it off) and
+  `context.summary_top` set the size.
+
 - **The prompt fits the model's context window** (#48): the context budget is
   what's left of the window after hai's instructions, the request, the reply
   (`num_predict`/`max_tokens`) and a 5% margin, capped by
