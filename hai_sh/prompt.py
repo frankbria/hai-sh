@@ -910,25 +910,33 @@ def _positive_int(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
+def _provider_window(config: dict[str, Any], name: str) -> int:
+    settings = _provider_settings(config, name)
+    window = None
+    if name == "ollama":
+        window = _positive_int(_ollama_options(config).get("num_ctx"))
+    elif name == "local":
+        window = _positive_int(settings.get("context_size"))
+    return window or DEFAULT_CONTEXT_WINDOWS.get(name, 4096)
+
+
+def _provider_reply(config: dict[str, Any], name: str) -> int:
+    if name == "ollama":
+        reserve = _positive_int(_ollama_options(config).get("num_predict"))
+    else:
+        reserve = _positive_int(_provider_settings(config, name).get("max_tokens"))
+    return reserve or DEFAULT_REPLY_TOKENS.get(name, 1024)
+
+
 def get_context_window(config: dict[str, Any]) -> int:
     """
     The context window, in tokens, that the prompt must fit.
 
     Ollama: providers.ollama.options.num_ctx, else the server default (4096).
     Local: providers.local.context_size. OpenAI and Anthropic: their models'
-    windows. With a fallback chain the smallest window wins, since any
-    provider in it may end up answering.
+    windows. With a fallback chain, the smallest.
     """
-    windows = []
-    for name in _provider_chain(config):
-        settings = _provider_settings(config, name)
-        window = None
-        if name == "ollama":
-            window = _positive_int(_ollama_options(config).get("num_ctx"))
-        elif name == "local":
-            window = _positive_int(settings.get("context_size"))
-        windows.append(window or DEFAULT_CONTEXT_WINDOWS.get(name, 4096))
-    return min(windows)
+    return min(_provider_window(config, name) for name in _provider_chain(config))
 
 
 def get_reply_reserve(config: dict[str, Any]) -> int:
@@ -936,25 +944,14 @@ def get_reply_reserve(config: dict[str, Any]) -> int:
     Tokens to keep free for the model's reply: Ollama's options.num_predict,
     or max_tokens for OpenAI and Anthropic (the largest in a fallback chain).
     """
-    reserves = []
-    for name in _provider_chain(config):
-        settings = _provider_settings(config, name)
-        if name == "ollama":
-            reserve = _positive_int(_ollama_options(config).get("num_predict"))
-        else:
-            reserve = _positive_int(settings.get("max_tokens"))
-        reserves.append(reserve or DEFAULT_REPLY_TOKENS.get(name, 1024))
-    return max(reserves)
+    return max(_provider_reply(config, name) for name in _provider_chain(config))
 
 
-def _system_overhead_tokens(config: dict[str, Any]) -> int:
-    """Tokens the system prompt takes before any context is added."""
+def _system_overhead_tokens(config: dict[str, Any], name: str) -> int:
+    """Tokens the system prompt takes for this provider, before any context."""
     text = build_system_prompt(None)
     # With format "schema", OllamaProvider appends the response schema hint.
-    if any(
-        name == "ollama" and _provider_settings(config, name).get("format", "schema") == "schema"
-        for name in _provider_chain(config)
-    ):
+    if name == "ollama" and _provider_settings(config, name).get("format", "schema") == "schema":
         text = f"{text.rstrip()}\n\n{RESPONSE_SCHEMA_HINT}"
     return _estimate_tokens(text)
 
@@ -966,27 +963,40 @@ def compute_context_budget(config: dict[str, Any], query: str = "") -> dict[str,
     The model must hold the system prompt, the context, the query and the
     reply. The context gets what's left after the others and a safety margin
     (5% of the window, at least 64 tokens), capped by
-    context.max_context_tokens.
+    context.max_context_tokens. With a fallback chain this is worked out for
+    each provider, since any of them may answer, and the tightest one is used.
 
     Returns:
-        dict: window, reply_reserve, overhead_tokens, query_tokens, margin,
-            budget (tokens for context) and overflow (True when the prompt
-            can't fit even without context)
+        dict: window, reply_reserve, overhead_tokens and margin (of the
+            provider that leaves the least room), query_tokens, budget
+            (tokens for context) and overflow (True when the prompt can't fit
+            even without context)
     """
     context_config = config.get("context") or {}
-    window = get_context_window(config)
-    reply_reserve = get_reply_reserve(config)
-    overhead = _system_overhead_tokens(config)
-    query_tokens = _estimate_tokens(query)
-    margin = max(64, window // 20)
-    available = window - reply_reserve - overhead - query_tokens - margin
     max_tokens = context_config.get("max_context_tokens", 4000)
+    query_tokens = _estimate_tokens(query)
+
+    tightest: Optional[dict[str, Any]] = None
+    for name in _provider_chain(config):
+        window = _provider_window(config, name)
+        candidate = {
+            "window": window,
+            "reply_reserve": _provider_reply(config, name),
+            "overhead_tokens": _system_overhead_tokens(config, name),
+            "margin": max(64, window // 20),
+        }
+        candidate["available"] = (
+            window - candidate["reply_reserve"] - candidate["overhead_tokens"]
+            - query_tokens - candidate["margin"]
+        )
+        if tightest is None or candidate["available"] < tightest["available"]:
+            tightest = candidate
+
+    assert tightest is not None  # the chain always has at least one provider
+    available = tightest.pop("available")
     return {
-        "window": window,
-        "reply_reserve": reply_reserve,
-        "overhead_tokens": overhead,
+        **tightest,
         "query_tokens": query_tokens,
-        "margin": margin,
         "budget": max(0, min(max_tokens, available)),
         "overflow": available <= 0,
     }
@@ -1083,8 +1093,8 @@ def _budget_context(
 
     Higher-priority sources (CONTEXT_PRIORITY) get the budget first. A source
     that doesn't fit is cut at a line boundary when more than 20 tokens are
-    left, which uses up the budget; otherwise it's left out, and a smaller
-    lower-priority source may still use what's left.
+    left, and otherwise left out; either way, later sources may use what's
+    left.
 
     Args:
         context_parts: Dictionary of context key -> content
@@ -1118,12 +1128,13 @@ def _budget_context(
                 result[key] = content
                 remaining_tokens -= content_tokens
             elif remaining_tokens > 20:
-                # Cut at a line boundary, leaving room for the "\n..." marker
+                # Cut at a line boundary, leaving room for the "\n..." marker;
+                # whatever the cut leaves unused stays available.
                 max_chars = remaining_tokens * CHARS_PER_TOKEN - 4
-                cut = content[:max_chars].rsplit("\n", 1)[0]
-                result[key] = cut + "\n..."
+                cut = content[:max_chars].rsplit("\n", 1)[0] + "\n..."
+                result[key] = cut
                 truncated.append(key)
-                remaining_tokens = 0
+                remaining_tokens -= _estimate_tokens(cut)
             else:
                 dropped.append(key)
 

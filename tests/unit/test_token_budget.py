@@ -200,3 +200,36 @@ def test_a_smaller_part_after_one_that_did_not_fit_may_use_the_rest():
     budgeted = _budget_context(parts, 18, report=report)
     assert set(budgeted) == {"cwd", "env"}
     assert report["dropped"] == ["git"]
+
+
+@pytest.mark.unit
+def test_budget_is_worked_out_per_provider_in_a_chain():
+    """OpenAI's big reply limit mustn't be paired with Ollama's small window."""
+    config = {
+        "provider_priority": ["openai", "ollama"],
+        "providers": {
+            "openai": {"max_tokens": 4096},
+            "ollama": {"options": {"num_ctx": 4096, "num_predict": 512}},
+        },
+        "context": {"max_context_tokens": 16000},
+    }
+
+    budget = compute_context_budget(config, "q")
+
+    # Ollama binds: 4096 - 512 - overhead - query - margin, not 4096 - 4096 - ...
+    assert budget["overflow"] is False
+    assert budget["window"] == 4096 and budget["reply_reserve"] == 512
+    assert budget["budget"] > 1000
+
+
+@pytest.mark.unit
+def test_leftover_after_a_cut_is_still_usable():
+    parts = {"cwd": "c" * 30, "git": "g" * 30 + "\n" + "h" * 600, "shell_history": "s" * 60}
+    report = {}
+    budgeted = _budget_context(parts, 100, report=report)
+
+    # git is cut after its first line, which leaves room for the history.
+    assert budgeted["git"] == "g" * 30 + "\n..."
+    assert budgeted["shell_history"] == "s" * 60
+    assert report["truncated"] == ["git"]
+    assert report["used_tokens"] <= 100
