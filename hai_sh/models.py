@@ -540,7 +540,17 @@ class PullProgress:
 
     @property
     def fraction(self) -> Optional[float]:
-        return (self.completed / self.total) if self.total else None
+        """completed/total in 0..1; None when unknown or malformed (Ollama
+        can send non-finite, negative or huge counts)."""
+        try:
+            if not self.total or self.total <= 0 or self.completed < 0:
+                return None
+            frac = self.completed / self.total
+        except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+            return None
+        if not math.isfinite(frac):
+            return None
+        return min(frac, 1.0)
 
 
 class PullError(RuntimeError):
