@@ -801,7 +801,9 @@ def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[di
         else:
             is_file = file_info.get('type') != 'dir'
             for name_word in dotted:
-                if name_word in name_lower:
+                if name_lower == name_word or name_lower.endswith("/" + name_word):
+                    score += 80  # the very file the request names
+                elif name_word in name_lower:
                     score += 50
             for word in words:
                 extensions = _QUERY_EXTENSIONS.get(word)

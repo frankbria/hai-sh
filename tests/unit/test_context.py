@@ -1599,3 +1599,9 @@ def test_capped_scan_of_hidden_entries_is_not_called_empty():
     formatted = format_file_listing_context(context)
     assert "(empty)" not in formatted
     assert "no visible entries among the first scanned" in formatted
+
+
+@pytest.mark.unit
+def test_exact_file_name_in_a_sentence_beats_a_longer_name_containing_it():
+    files = [{'name': n, 'type': 'file'} for n in ["archive-logs.txt", "logs.txt"]]
+    assert [f['name'] for f in _filter_files_by_relevance(files, "show me logs.txt", 1)] == ["logs.txt"]
