@@ -923,6 +923,9 @@ def main():
             try:
                 config_dict = load_config(config_path=config_path, use_pydantic=False)
                 apply_cli_overrides(config_dict, args.provider, args.model, app_mode=True)
+                # Repair bad context/memory values as the standard CLI does
+                for warning in check_context_and_memory(config_dict):
+                    print(warning, file=sys.stderr)
                 validated_config, _warnings = validate_config_dict(config_dict)
                 return run_app_mode(validated_config, user_query)
             except ConfigLoadError as e:
