@@ -1288,3 +1288,85 @@ class TestProjectMemoryHardening:
         monkeypatch.chdir(home / "notes")
         self._save()
         assert not (home / ".hai" / "context.json").exists()
+
+
+class TestProjectMemoryGitSafety:
+    def _project(self, tmp_path, monkeypatch, name="proj"):
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        monkeypatch.setenv("HOME", str(home))
+        project = tmp_path / name
+        project.mkdir()
+        subprocess_run = __import__("subprocess").run
+        subprocess_run(["git", "init", "-q"], cwd=project, check=True)
+        monkeypatch.chdir(project)
+        return project
+
+    def _save(self, command="pytest"):
+        manager = MemoryManager()
+        manager.load_all()
+        manager.update_memory("q", command, "", True)
+        manager.save_all()
+        return manager
+
+    @pytest.mark.unit
+    def test_a_tracked_context_json_is_not_overwritten(self, tmp_path, monkeypatch):
+        import subprocess
+
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        tracked = project / ".hai" / "context.json"
+        tracked.write_text('{"team": "notes"}\n')
+        subprocess.run(["git", "add", "-f", ".hai/context.json"], cwd=project, check=True)
+        self._save()
+        assert tracked.read_text() == '{"team": "notes"}\n'
+
+    @pytest.mark.unit
+    def test_an_untracked_unsigned_file_from_an_older_hai_is_replaced(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        (project / ".hai" / "context.json").write_text('{"patterns": ["old"]}')
+        self._save()
+        assert json.loads((project / ".hai" / "context.json").read_text())["patterns"] == ["pytest"]
+
+    @pytest.mark.unit
+    def test_negation_after_star_is_respected(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        (project / ".hai" / ".gitignore").write_text("*\n!context.json\n")
+        self._save()
+        assert (project / ".hai" / ".gitignore").read_text().endswith("!context.json\ncontext.json\n")
+
+    @pytest.mark.unit
+    def test_non_utf8_gitignore_does_not_break_saving(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        (project / ".hai" / ".gitignore").write_bytes(b"# caf\xe9\nnotes.txt\n")
+        self._save()
+        assert (project / ".hai" / "context.json").exists()
+
+    @pytest.mark.unit
+    def test_another_projects_signed_file_does_not_validate(self, tmp_path, monkeypatch):
+        a = self._project(tmp_path, monkeypatch, "a")
+        self._save("make deploy-a")
+        b = tmp_path / "b"
+        (b / ".git").mkdir(parents=True)
+        (b / ".hai").mkdir()
+        (b / ".hai" / "context.json").write_text((a / ".hai" / "context.json").read_text())
+        monkeypatch.chdir(b)
+        manager = MemoryManager()
+        manager.load_all()
+        assert manager.directory.patterns == []
+
+    @pytest.mark.unit
+    def test_symlinked_context_json_is_not_read(self, tmp_path, monkeypatch):
+        a = self._project(tmp_path, monkeypatch, "a")
+        self._save("make deploy-a")
+        b = tmp_path / "b"
+        (b / ".git").mkdir(parents=True)
+        (b / ".hai").mkdir()
+        (b / ".hai" / "context.json").symlink_to(a / ".hai" / "context.json")
+        monkeypatch.chdir(b)
+        manager = MemoryManager()
+        manager.load_all()
+        assert manager.directory.patterns == []

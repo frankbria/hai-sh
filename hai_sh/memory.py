@@ -13,6 +13,7 @@ import hmac
 import fcntl
 import json
 import os
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -144,8 +145,11 @@ def _memory_key() -> Optional[bytes]:
     return _read_key(path)
 
 
-def _signature(key: bytes, data: dict[str, Any]) -> str:
-    payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+def _signature(key: bytes, data: dict[str, Any], root: Optional[Path] = None) -> str:
+    """HMAC of the data and the project root it belongs to, so a signed file
+    copied or linked into another project doesn't validate there."""
+    signed = {"data": data, "root": str(root.resolve()) if root else None}
+    payload = json.dumps(signed, sort_keys=True, separators=(",", ":")).encode()
     return hmac.new(key, payload, hashlib.sha256).hexdigest()
 
 
@@ -456,26 +460,8 @@ class DirectoryMemory:
         """
         if self.project_name is None:
             self.project_name = directory.name or None
-        context_file = directory / ".hai" / "context.json"
-
-        try:
-            # A file bigger than hai would write isn't hai's; don't parse it
-            if context_file.stat().st_size > self.max_size_bytes + 1024:
-                return
-            data = json.loads(context_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        if not isinstance(data, dict):
-            return
-
-        key = _memory_key()
-        signature = data.pop("signature", None)
-        if (
-            key is None
-            or not isinstance(signature, str)
-            or not signature.isascii()
-            or not hmac.compare_digest(signature, _signature(key, data))
-        ):
+        data = self._read_signed(directory)
+        if data is None:
             return
 
         if isinstance(data.get("project_name"), str):
@@ -486,10 +472,50 @@ class DirectoryMemory:
         self.preferences = prefs if isinstance(prefs, dict) else {}
         self.last_updated = data.get("last_updated")
 
+    def _read_signed(self, directory: Path) -> Optional[dict[str, Any]]:
+        """The data of .hai/context.json if this user's hai wrote it for this
+        project (valid signature), else None."""
+        context_file = directory / ".hai" / "context.json"
+        try:
+            # A link could point at another project's file
+            if context_file.is_symlink():
+                return None
+            # A file bigger than hai would write isn't hai's; don't parse it
+            if context_file.stat().st_size > self.max_size_bytes + 1024:
+                return None
+            data = json.loads(context_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        key = _memory_key()
+        signature = data.pop("signature", None)
+        if (
+            key is None
+            or not isinstance(signature, str)
+            or not signature.isascii()
+            or not hmac.compare_digest(signature, _signature(key, data, directory))
+        ):
+            return None
+        return data
+
+    @staticmethod
+    def _tracked_by_git(directory: Path, relative: str) -> bool:
+        try:
+            result = subprocess.run(
+                ["git", "ls-files", "--error-unmatch", relative],
+                cwd=directory, capture_output=True, timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return True  # can't tell: don't risk overwriting the project's file
+        return result.returncode == 0
+
     def save(self, directory: Path) -> None:
         """
         Save directory memory to .hai/context.json, signed, at most
         max_size_bytes, with a .hai/.gitignore so git leaves it alone.
+        A context.json hai didn't write that git tracks (the project's own)
+        is left alone, and nothing is saved.
 
         Args:
             directory: Project root to save to
@@ -503,6 +529,16 @@ class DirectoryMemory:
             if hai_dir.is_symlink():
                 return
             hai_dir.mkdir(exist_ok=True)
+            context_file = hai_dir / "context.json"
+            if context_file.is_symlink():
+                return
+            if (
+                context_file.exists()
+                and self._read_signed(directory) is None
+                and (directory / ".git").exists()
+                and self._tracked_by_git(directory, ".hai/context.json")
+            ):
+                return
             if not self._ensure_gitignored(hai_dir / ".gitignore"):
                 return
         except OSError:
@@ -520,7 +556,7 @@ class DirectoryMemory:
                 "preferences": self.preferences,
                 "last_updated": self.last_updated,
             }
-            data["signature"] = _signature(key, {k: v for k, v in data.items()})
+            data["signature"] = _signature(key, dict(data), directory)
             size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
             if size <= self.max_size_bytes or not self.patterns:
                 break
@@ -545,10 +581,19 @@ class DirectoryMemory:
             fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
         except FileExistsError:
             try:
-                content = gitignore.read_text()
+                content = gitignore.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 return False
-            if not {"*", "context.json", "/context.json"} & {ln.strip() for ln in content.splitlines()}:
+            # Git uses the last rule that matches, so a later "!context.json"
+            # undoes an earlier "*".
+            ignored = False
+            for line in content.splitlines():
+                rule = line.strip()
+                if rule in ("*", "*.json", "context.json", "/context.json"):
+                    ignored = True
+                elif rule in ("!*", "!*.json", "!context.json", "!/context.json"):
+                    ignored = False
+            if not ignored:
                 with open(gitignore, "a") as f:
                     f.write(("\n" if content and not content.endswith("\n") else "") + "context.json\n")
             return True
