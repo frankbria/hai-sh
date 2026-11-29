@@ -70,3 +70,17 @@ def test_long_uppercase_run_before_a_credential_is_fast():
     out = redact_sensitive_output(text)
     assert time.perf_counter() - start < 0.5
     assert _VALUE not in out
+
+
+@pytest.mark.unit
+def test_url_credentials_of_any_scheme_are_hidden():
+    out = redact_sensitive_output("REDIS_URL=redis://default:" + _VALUE + "@cache:6379/0")
+    assert _VALUE not in out
+
+
+@pytest.mark.unit
+def test_long_letter_run_is_fast_for_the_url_pattern():
+    text = "a" * 40_000 + "://x"
+    start = time.perf_counter()
+    redact_sensitive_output(text)
+    assert time.perf_counter() - start < 0.5

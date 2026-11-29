@@ -179,3 +179,27 @@ def test_redis_cli_passwords_are_sensitive():
     assert _is_sensitive_command("redis-cli -a " + "open" + "sesame42 ping")
     assert _is_sensitive_command("redis-cli --pass " + "open" + "sesame42 ping")
     assert not _is_sensitive_command("redis-cli ping")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        'redis-cli "-a" ' + "open" + "sesame42 ping",
+        "redis-cli '--pass' " + "open" + "sesame42 ping",
+        'docker login -u me "-p" ' + "open" + "sesame42 r.io",
+    ],
+)
+def test_quoted_password_flags_are_seen(command):
+    from hai_sh.context import _is_sensitive_command
+
+    assert _is_sensitive_command(command)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("scheme", ["redis", "amqp", "mysql", "ftp", "rediss"])
+def test_credentials_in_any_url_are_redacted(monkeypatch, scheme):
+    secret = "open" + "sesame42"
+    monkeypatch.setenv("MY_URL", f"{scheme}://default:{secret}@cache:6379/0")
+    found = get_session_env_vars(include=["MY_URL"])
+    assert secret not in found.get("MY_URL", "")

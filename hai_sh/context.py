@@ -1259,6 +1259,38 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
     return None
 
 
+def _shell_words(command: str) -> list[str]:
+    """The command split as the shell would (quotes removed, continuations joined)."""
+    command = command.replace("\\\n", "")
+    try:
+        return shlex.split(command)
+    except ValueError:  # unbalanced quotes
+        return [w.strip("'\"") for w in command.split()]
+
+
+def _has_password_option(command: str) -> bool:
+    """
+    A password passed as an option: --password x / --password=x anywhere,
+    -p x for a login command (docker/podman/helm login), -a/--pass x for
+    redis-cli. Checked on shell words, so quoting the flag doesn't hide it.
+    """
+    lowered = command.lower()
+    if "pass" not in lowered and "-p" not in lowered and "-a" not in lowered:
+        return False
+    words = _shell_words(command)
+    login = "login" in words
+    redis = any(Path(w).name == "redis-cli" for w in words)
+    for i, word in enumerate(words):
+        has_next = i + 1 < len(words)
+        if word.startswith("--password=") or (word == "--password" and has_next):
+            return True
+        if login and (word == "-p" and has_next or (word.startswith("-p") and len(word) > 2)):
+            return True
+        if redis and (word in ("-a", "--pass") and has_next or word.startswith("--pass=")):
+            return True
+    return False
+
+
 _MAYBE_USER_FLAG = re.compile(r"-[A-Za-z]*u")
 
 # curl's short flags that take a value; one ends a flag cluster.
@@ -1367,15 +1399,7 @@ def _is_sensitive_command(command: str) -> bool:
     if _has_inline_basic_auth(command):
         return True
 
-    # A password option with its value: --password x / --password=x, or the
-    # -p of a login command (docker/podman/helm login -p x)
-    if re.search(r"--password(?:=|\s+)\S", command) or (
-        re.search(r"\blogin\b", command) and re.search(r"(?:^|\s)-p(?:\s+|=)?\S", command)
-    ):
-        return True
-
-    # redis-cli takes its password with -a / --pass
-    if re.search(r"\bredis-cli\b", command) and re.search(r"(?:^|\s)(?:-a|--pass)(?:\s+|=)\S", command):
+    if _has_password_option(command):
         return True
 
     # Anything the output redactor would hide (API keys, GitHub tokens,
