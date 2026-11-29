@@ -955,3 +955,14 @@ def test_value_of_another_short_flag_is_not_the_user_flag(command):
 @pytest.mark.parametrize("command", ["curl -sualice:" + "open" + "sesame42 https://x", "curl -su alice:" + "open" + "sesame42 https://x"])
 def test_user_flag_after_valueless_flags_in_a_cluster(command):
     assert _is_sensitive_command(command)
+
+
+@pytest.mark.unit
+def test_glued_quoted_value_with_spaces_is_sensitive():
+    assert _is_sensitive_command("curl -u'alice:two words' https://x")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command", ["echo $(curl -u 1234:5678 https://x)", "x=`wget --user 1:2 https://x`"])
+def test_http_client_inside_a_substitution_is_recognised(command):
+    assert _is_sensitive_command(command)

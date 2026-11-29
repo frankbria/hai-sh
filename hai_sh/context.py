@@ -1075,14 +1075,14 @@ def _has_inline_basic_auth(command: str) -> bool:
         words = [w.strip("'\"") for w in command.split()]
     # curl and wget take user:password; for others (docker, podman, sudo)
     # a numeric -u 1000:1000 is a uid:gid.
-    http_client = any(Path(w).name in ("curl", "wget") for w in words)
+    http_client = bool(re.search(r"(?<![\w-])(?:curl|wget)(?![\w-])", command))
     for i, word in enumerate(words):
         value = ""
         if word == "--user":
             value = words[i + 1] if i + 1 < len(words) else ""
         elif word.startswith("--user="):
             value = word[len("--user="):]
-        elif re.fullmatch(r"-[A-Za-z]\S*", word):
+        elif re.fullmatch(r"-[A-Za-z].*", word, re.DOTALL):
             # A short-flag cluster, read like curl does: flags without a
             # value (-s, -v, -k) may come first; a flag that takes a value
             # (-o out, -H hdr) takes the rest of the word.
