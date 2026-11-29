@@ -971,9 +971,14 @@ def test_two_concurrent_writers_both_land_in_turn(tmp_path, monkeypatch):
     second.join()
 
     assert errors == []
-    assert 'model: "c:1"' in cfg.read_text() or "model: c:1" in cfg.read_text()
+    # Either may get the lock first; whichever went second started from the
+    # first one's result, which is what the backup holds
+    final = cfg.read_text()
     backup = (tmp_path / "config.yaml.bak").read_text()
-    assert "b:1" in backup  # the second writer started from the first one's result
+    if "c:1" in final:
+        assert "b:1" in backup
+    else:
+        assert "b:1" in final and "c:1" in backup
 
 
 def test_the_lock_is_held_during_a_write(tmp_path):
