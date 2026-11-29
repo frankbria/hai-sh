@@ -84,3 +84,10 @@ def test_long_letter_run_is_fast_for_the_url_pattern():
     start = time.perf_counter()
     redact_sensitive_output(text)
     assert time.perf_counter() - start < 0.5
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("scheme", ["Basic", "Digest", "Token"])
+def test_authorization_header_values_are_hidden(scheme):
+    out = redact_sensitive_output(f"curl -H 'Authorization: {scheme} YTpwdw==' https://x")
+    assert "YTpwdw" not in out
