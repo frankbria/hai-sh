@@ -2,8 +2,6 @@
 Tests for shell history collection functionality.
 """
 
-import os
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -512,3 +510,119 @@ git push origin main
     formatted = format_shell_history(context)
     assert isinstance(formatted, str)
     assert len(formatted) > 0
+
+
+# ============================================================================
+# History formats, HISTFILE, credential filtering and speed (#39)
+# ============================================================================
+
+
+@pytest.mark.unit
+def test_bash_timestamp_lines_are_not_commands(monkeypatch, tmp_path):
+    """With HISTTIMEFORMAT set, bash writes a '#<epoch>' line before each command."""
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_history").write_text(
+        "#1700000000\nls -la\n#1700000005\ngit status\n# a real comment\n"
+    )
+
+    context = get_shell_history(length=10)
+
+    assert context["commands"] == ["ls -la", "git status", "# a real comment"]
+    assert context["total_count"] == 3
+
+
+@pytest.mark.unit
+def test_zsh_multiline_command_is_one_entry(monkeypatch, tmp_path):
+    """zsh stores a multi-line command as lines ending in a backslash."""
+    monkeypatch.setenv("SHELL", "/usr/bin/zsh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".zsh_history").write_text(
+        ": 1700000000:0;for f in *.txt; do\\\n  wc -l $f\\\ndone\n"
+        ": 1700000001:0;git status\n"
+    )
+
+    context = get_shell_history(length=10)
+
+    assert context["commands"] == ["for f in *.txt; do\n  wc -l $f\ndone", "git status"]
+
+
+@pytest.mark.unit
+def test_histfile_env_var_is_used_when_set(monkeypatch, tmp_path):
+    """A shell that exports HISTFILE keeps its history there, not in ~/."""
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_history").write_text("from-home\n")
+    custom = tmp_path / "elsewhere_history"
+    custom.write_text("from-histfile\n")
+    monkeypatch.setenv("HISTFILE", str(custom))
+
+    assert get_shell_history(length=10)["commands"] == ["from-histfile"]
+
+
+@pytest.mark.unit
+def test_histfile_env_var_missing_file_falls_back_to_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_history").write_text("from-home\n")
+    monkeypatch.setenv("HISTFILE", str(tmp_path / "does-not-exist"))
+
+    assert get_shell_history(length=10)["commands"] == ["from-home"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git clone https://alice:hunter2@example.com/repo.git",
+        "curl -u alice:hunter2 https://api.example.com",
+        "curl --user alice:hunter2 https://api.example.com",
+        "echo ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        "echo sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD",
+    ],
+)
+def test_commands_with_credentials_are_sensitive(command):
+    assert _is_sensitive_command(command)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    ["git clone https://example.com/repo.git", "curl -u alice https://example.com", "ls -la"],
+)
+def test_commands_without_credentials_are_not_sensitive(command):
+    assert not _is_sensitive_command(command)
+
+
+@pytest.mark.unit
+def test_only_the_tail_of_a_huge_history_is_read(monkeypatch, tmp_path):
+    """The newest commands come from the end; a partial first line is dropped."""
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    lines = [f"echo command-{i:06d}" for i in range(200_000)]
+    (tmp_path / ".bash_history").write_text("\n".join(lines) + "\n")
+
+    context = get_shell_history(length=10)
+
+    assert context["commands"] == lines[-10:]
+    assert 0 < context["total_count"] < len(lines)
+    assert all(c.startswith("echo command-") and len(c) == 19 for c in context["commands"])
+
+
+@pytest.mark.unit
+def test_huge_history_is_collected_in_under_100ms(monkeypatch, tmp_path):
+    import time
+
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with open(tmp_path / ".bash_history", "w") as f:
+        for i in range(200_000):
+            f.write(f"git commit -m 'change number {i}' --amend\n")
+
+    get_shell_history(length=10)  # warm imports and the page cache
+    start = time.perf_counter()
+    context = get_shell_history(length=100)
+    elapsed_ms = (time.perf_counter() - start) * 1000
+
+    assert len(context["commands"]) == 100
+    assert elapsed_ms < 100

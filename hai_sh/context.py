@@ -11,7 +11,6 @@ environment to provide to the LLM, including:
 
 import os
 import re
-import stat
 import subprocess
 from pathlib import Path
 from typing import Any, Optional
@@ -1022,6 +1021,14 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
         >>> _get_history_file_path('bash')
         PosixPath('/home/user/.bash_history')
     """
+    # A shell that exports HISTFILE keeps its history there. Most shells don't
+    # export it, so fall back to the default location when it's unset or gone.
+    histfile = os.environ.get("HISTFILE", "")
+    if histfile and shell_type in ("bash", "zsh"):
+        histfile_path = Path(histfile).expanduser()
+        if histfile_path.is_file():
+            return histfile_path
+
     home = os.environ.get("HOME", "")
     if not home:
         return None
@@ -1092,7 +1099,38 @@ def _is_sensitive_command(command: str) -> bool:
     if re.search(r'-p\S+', command) and "mysql" in command.lower():
         return True
 
-    return False
+    # curl/wget style basic auth with the password inline: -u user:pass
+    if re.search(r'(?:^|\s)(?:-u|--user)[\s=]+[^\s:]+:\S+', command):
+        return True
+
+    # Anything the output redactor would hide (API keys, GitHub tokens,
+    # user:pass@ URLs, JWTs, ...) must not reach the LLM through history either.
+    from hai_sh.redaction import redact_sensitive_output
+
+    return redact_sensitive_output(command) != command
+
+
+_BASH_TIMESTAMP = re.compile(r"#\d+$")
+
+# Only this much of the end of a history file is read. The newest commands are
+# at the end, and 256 KiB holds thousands of them, far more than the 100 that
+# history_length allows, while keeping a 100k-line history well under 100ms.
+HISTORY_TAIL_BYTES = 256 * 1024
+
+
+def _read_history_tail(path: Path, max_bytes: int = HISTORY_TAIL_BYTES) -> str:
+    """Read the last max_bytes of a history file, starting at a whole line."""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        start = max(0, size - max_bytes)
+        f.seek(start)
+        data = f.read()
+    if start > 0:
+        # We landed mid-line (or mid-character); drop up to the first newline.
+        newline = data.find(b"\n")
+        data = data[newline + 1:] if newline != -1 else b""
+    return data.decode("utf-8", errors="replace")
 
 
 def _parse_bash_history(lines: list[str]) -> list[str]:
@@ -1108,7 +1146,8 @@ def _parse_bash_history(lines: list[str]) -> list[str]:
     commands = []
     for line in lines:
         line = line.strip()
-        if line:
+        # With HISTTIMEFORMAT set, bash writes "#<epoch>" before each command.
+        if line and not _BASH_TIMESTAMP.match(line):
             commands.append(line)
     return commands
 
@@ -1125,8 +1164,24 @@ def _parse_zsh_history(lines: list[str]) -> list[str]:
     Returns:
         list: Parsed commands
     """
+    # zsh writes each line but the last of a multi-line command with a
+    # trailing backslash; join those back into one entry first.
+    joined: list[str] = []
+    pending: Optional[str] = None
+    for raw in lines:
+        raw = raw.rstrip("\r")
+        if pending is not None:
+            raw = pending + "\n" + raw
+            pending = None
+        if raw.endswith("\\"):
+            pending = raw[:-1]
+            continue
+        joined.append(raw)
+    if pending is not None:
+        joined.append(pending)
+
     commands = []
-    for line in lines:
+    for line in joined:
         line = line.strip()
         if not line:
             continue
@@ -1188,7 +1243,8 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
         dict: Dictionary containing shell history with keys:
             - commands: List of recent commands (filtered for sensitive data)
             - shell_type: Type of shell ('bash', 'zsh', 'fish', 'unknown')
-            - total_count: Total number of commands in history
+            - total_count: Number of commands read from the end of the history
+              file (only its last HISTORY_TAIL_BYTES are read)
             - filtered_count: Number of commands filtered out for sensitivity
             - error: Error message if collection failed
 
@@ -1221,8 +1277,7 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
 
         # Read history file
         try:
-            with open(history_path, "r", encoding="utf-8", errors="replace") as f:
-                content = f.read()
+            content = _read_history_tail(history_path)
         except PermissionError:
             context["error"] = "Permission denied reading history file"
             return context
