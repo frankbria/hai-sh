@@ -774,9 +774,13 @@ def _filter_files_by_relevance(
     return _rank_files_by_relevance(files, query)[:max_files]
 
 
+FILE_QUERY_MAX_CHARS = 1000
+
+
 def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
     """All matching files, best first; all files unchanged if none match."""
-    query_lower = query.lower().strip() if query else ""
+    # A request is a sentence; a huge paste would only slow the matching.
+    query_lower = query.lower().strip()[:FILE_QUERY_MAX_CHARS] if query else ""
     if not query_lower:
         return list(files)
 
@@ -784,8 +788,14 @@ def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[di
         w for w in re.findall(r"\w+", query_lower)
         if len(w) >= 3 and w not in _QUERY_STOPWORDS
     ]
-    # Words that look like file names ("logs.txt", "src/app.py") match whole
-    dotted = re.findall(r"\w[\w-]*(?:[./]\w[\w-]*)+", query_lower)
+    # Words that look like file names ("logs.txt", "src/app.py") match whole.
+    # Split on spaces rather than with one regex, which backtracks on a long
+    # word without a dot.
+    dotted = [
+        w.strip(".,;:!?\"'()[]{}<>")
+        for w in query_lower.split()
+        if re.search(r"\w[./]\w", w)
+    ]
     scored_files = []
 
     for file_info in files:
