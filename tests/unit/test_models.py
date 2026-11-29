@@ -1,6 +1,8 @@
 """Tests for hai_sh/models.py: catalog, licence policy, detection, pull, config edit."""
 
 import os
+import threading as _threading
+import time as _time
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -935,3 +937,54 @@ class TestEighteenthReviewFixes:
         assert m.format_bytes(10**309) == "unknown"
         assert m.format_bytes(float("inf")) == "unknown"
         assert m.format_bytes(4587156505) == "4.6 GB"
+
+
+# ---------------------------------------------------------------- config lock (#95)
+
+
+
+def test_two_concurrent_writers_both_land_in_turn(tmp_path, monkeypatch):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text('provider: ollama\nproviders:\n  ollama:\n    model: "a:1"\n')
+    real_stage = m._stage_private
+
+    def slow_stage(*args, **kwargs):
+        staged = real_stage(*args, **kwargs)
+        _time.sleep(0.2)  # widen the read-modify-write window
+        return staged
+
+    monkeypatch.setattr(m, "_stage_private", slow_stage)
+    errors = []
+
+    def writer(name):
+        try:
+            m.set_config_model(cfg, name)
+        except Exception as e:  # pragma: no cover - the failure being tested
+            errors.append(e)
+
+    first = _threading.Thread(target=writer, args=("b:1",))
+    second = _threading.Thread(target=writer, args=("c:1",))
+    first.start()
+    _time.sleep(0.05)
+    second.start()
+    first.join()
+    second.join()
+
+    assert errors == []
+    assert 'model: "c:1"' in cfg.read_text() or "model: c:1" in cfg.read_text()
+    backup = (tmp_path / "config.yaml.bak").read_text()
+    assert "b:1" in backup  # the second writer started from the first one's result
+
+
+def test_the_lock_is_held_during_a_write(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("provider: ollama\n")
+    with m.config_lock(cfg):
+        got = []
+        t = _threading.Thread(target=lambda: m.config_lock(cfg).__enter__() and got.append(1))
+        t.daemon = True
+        t.start()
+        t.join(0.2)
+        assert t.is_alive()  # still waiting for the lock
+    t.join(2)
+    assert not t.is_alive()

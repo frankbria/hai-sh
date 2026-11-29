@@ -755,8 +755,10 @@ def _write_setup_config(updates: dict) -> None:
 
     from hai_sh import models as m
 
-    # Mode 600 from the start (it may hold API keys), replaced atomically.
-    m.replace_private(config_path, "\n".join(lines) + "\n")
+    # Mode 600 from the start (it may hold API keys), replaced atomically,
+    # and not while hai-model is changing the same file
+    with m.config_lock(config_path):
+        m.replace_private(config_path, "\n".join(lines) + "\n")
 
 
 def run_history_search() -> int:

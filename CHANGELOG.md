@@ -158,6 +158,10 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- Two hai processes changing the config at once (two `hai-model use`, or
+  `hai-model` while the setup wizard runs) could refuse each other or lose
+  a backup (#95). Config changes now take an exclusive lock, one at a time.
+
 - **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
   appended their own context lines after hai's system prompt, which already
   holds the context, so the model saw the directory twice and a bogus
