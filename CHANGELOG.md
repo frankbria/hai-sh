@@ -149,6 +149,12 @@ Not yet published to PyPI.
   ~0.09 s. Performance tests hold startup, context collection (<100 ms) and
   memory operations (<20 ms) to their budgets.
 
+- **Docs for v0.2** (#55): USAGE.md has a "What hai Knows When It
+  Answers" section (what each request includes, follow-ups, aliases,
+  `--debug`, what never leaves your machine), and CONFIGURATION.md's
+  troubleshooting covers session memory, aliases, the git cache, the
+  context-window warning and config warnings.
+
 ### Fixed
 
 - **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
