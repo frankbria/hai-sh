@@ -989,3 +989,31 @@ def test_inline_basic_auth_commands_are_not_stored():
     stored = memory.interactions[0]["command"]
     assert "opensesame42" not in stored
     assert stored == "(command with credentials not stored)"
+
+
+@pytest.mark.unit
+def test_inline_basic_auth_in_a_query_is_not_stored():
+    memory = SessionMemory()
+    memory.add_interaction("why does curl -u alice:" + "open" + "sesame42 fail", "", "", True)
+    assert "opensesame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_short_bearer_tokens_are_redacted():
+    memory = SessionMemory()
+    memory.add_interaction("q", "curl -H 'Authorization: Bearer abc1234' https://x", "", True)
+    assert "abc1234" not in memory.interactions[0]["command"]
+
+
+@pytest.mark.unit
+def test_non_ascii_is_written_as_utf8_not_escapes(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("hai_sh.memory.os.getsid", lambda pid: 9)
+    monkeypatch.setattr("hai_sh.memory._process_start_time", lambda pid: "1")
+    memory = SessionMemory(max_interactions=100)
+    for _ in range(100):
+        memory.add_interaction("\U0001F600" * 1000, "", "", True)
+    memory.save()
+    (path,) = (tmp_path / ".hai" / "sessions").iterdir()
+    assert path.stat().st_size < 1_000_000
+    assert "\\ud83d" not in path.read_text(encoding="utf-8")

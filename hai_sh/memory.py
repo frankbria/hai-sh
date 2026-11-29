@@ -52,6 +52,15 @@ def _stored_command(command: Optional[str]) -> str:
     return _stored_text(command[:MAX_REDACTED_RESULT_CHARS] if command else "", MAX_STORED_COMMAND_CHARS)
 
 
+def _stored_query(query: Optional[str]) -> str:
+    """A request as session memory keeps it; not at all if it holds -u user:pass."""
+    from hai_sh.context import _has_inline_basic_auth
+
+    if query and _has_inline_basic_auth(query[:MAX_REDACTED_RESULT_CHARS]):
+        return "(request with credentials not stored)"
+    return _stored_text(query[:MAX_REDACTED_RESULT_CHARS] if query else "", MAX_STORED_QUERY_CHARS)
+
+
 def _stored_result(result: Optional[str]) -> str:
     """
     The part of a command's output session memory keeps: redacted as a
@@ -99,8 +108,9 @@ def _write_private_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
     try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            # UTF-8, not \u escapes: an emoji stays 4 bytes instead of 12
+            json.dump(data, f, ensure_ascii=False)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -191,7 +201,7 @@ class SessionMemory:
     def _read_interactions(self, path: Path) -> list[dict[str, Any]]:
         """Unexpired interactions saved in a session file; [] if none or unreadable."""
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
         if not isinstance(data, dict):
@@ -261,7 +271,7 @@ class SessionMemory:
         """
         # Session memory is written to disk: redact secrets and cap sizes.
         interaction = {
-            "query": _stored_text(query[:MAX_REDACTED_RESULT_CHARS] if query else "", MAX_STORED_QUERY_CHARS),
+            "query": _stored_query(query),
             "command": _stored_command(command),
             "result": _stored_result(result),
             "success": success,
