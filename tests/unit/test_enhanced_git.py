@@ -2,7 +2,9 @@
 Tests for enhanced git context collection functionality.
 """
 
+import os
 import subprocess
+import sys
 
 import pytest
 
@@ -571,3 +573,125 @@ def test_enhanced_git_context_is_under_50ms(sample_git_repo):
         get_git_context_enhanced(str(sample_git_repo))
         timings.append((time.perf_counter() - start) * 1000)
     assert min(timings) < 50
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS filesystems reject non-UTF-8 names")
+def test_non_utf8_filename_does_not_drop_the_git_context(sample_git_repo):
+    with open(os.path.join(os.fsencode(sample_git_repo), b"bad\xff.txt"), "w") as f:
+        f.write("x")
+
+    context = get_git_context_enhanced(str(sample_git_repo))
+
+    assert context["is_git_repo"] is True
+    assert context["error"] is None
+    assert context["dirty_files"]["untracked"] == ["bad�.txt"]
+
+
+@pytest.mark.unit
+def test_carriage_return_in_a_filename_is_kept(sample_git_repo):
+    (sample_git_repo / "draft\r.txt").write_text("x")
+    dirty = get_git_context_enhanced(str(sample_git_repo))["dirty_files"]
+    assert dirty["untracked"] == ["draft\r.txt"]
+
+
+@pytest.mark.unit
+def test_ahead_behind_ignores_status_aheadbehind_false(tmp_path, sample_git_repo):
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "--bare", str(remote))
+    _git(sample_git_repo, "remote", "add", "origin", str(remote))
+    _git(sample_git_repo, "push", "-u", "origin", "HEAD")
+    (sample_git_repo / "a.txt").write_text("a")
+    _git(sample_git_repo, "add", "a.txt")
+    _git(sample_git_repo, "commit", "-m", "a")
+    _git(sample_git_repo, "config", "status.aheadBehind", "false")
+
+    context = get_git_context_enhanced(str(sample_git_repo))
+
+    assert context["ahead_count"] == 1
+
+
+@pytest.mark.unit
+def test_unmerged_file_is_in_both_lists(sample_git_repo):
+    base = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=sample_git_repo, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    _git(sample_git_repo, "checkout", "-b", "other")
+    (sample_git_repo / "README.md").write_text("other side")
+    _git(sample_git_repo, "commit", "-am", "other")
+    _git(sample_git_repo, "checkout", base)
+    (sample_git_repo / "README.md").write_text("this side")
+    _git(sample_git_repo, "commit", "-am", "this")
+    subprocess.run(["git", "merge", "other"], cwd=sample_git_repo, capture_output=True)
+
+    dirty = get_git_context_enhanced(str(sample_git_repo))["dirty_files"]
+
+    assert dirty["staged"] == ["README.md"]
+    assert dirty["unstaged"] == ["README.md"]
+
+
+@pytest.mark.unit
+def test_unicode_line_separator_in_a_stash_message_is_one_stash(sample_git_repo):
+    (sample_git_repo / "README.md").write_text("change")
+    _git(sample_git_repo, "stash", "push", "-m", "first second")
+
+    context = get_git_context_enhanced(str(sample_git_repo))
+
+    assert context["stash_count"] == 1
+    assert context["stashes"][0]["message"].endswith("first second")
+
+
+@pytest.mark.unit
+def test_enhanced_git_context_runs_at_most_three_git_commands(sample_git_repo, monkeypatch):
+    """Each git process costs ~10 ms on macOS, so the count is what keeps it <50 ms."""
+    from hai_sh import context as ctx
+
+    get_git_context_enhanced(str(sample_git_repo))  # caches `git --version`
+    calls = []
+    real_run = subprocess.run
+
+    def counting_run(*args, **kwargs):
+        calls.append(args[0])
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(ctx.subprocess, "run", counting_run)
+    context = get_git_context_enhanced(str(sample_git_repo))
+
+    assert context["is_git_repo"] is True
+    assert len(calls) <= 3, calls
+
+
+@pytest.mark.unit
+def test_enhanced_context_reports_branch_commit_and_clean_flags(sample_git_repo):
+    head = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        cwd=sample_git_repo, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    branch = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=sample_git_repo, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+
+    clean = get_git_context_enhanced(str(sample_git_repo))
+    assert (clean["branch"], clean["commit_hash"], clean["is_clean"]) == (branch, head, True)
+
+    (sample_git_repo / "new.txt").write_text("x")
+    dirty = get_git_context_enhanced(str(sample_git_repo))
+    assert dirty["is_clean"] is False
+    assert (dirty["has_staged"], dirty["has_unstaged"], dirty["has_untracked"]) == (False, False, True)
+
+
+@pytest.mark.unit
+def test_detached_head_is_reported_as_head(sample_git_repo):
+    _git(sample_git_repo, "checkout", "--detach")
+    assert get_git_context_enhanced(str(sample_git_repo))["branch"] == "HEAD"
+
+
+@pytest.mark.unit
+def test_repo_without_commits(tmp_path):
+    _git(tmp_path, "init")
+    context = get_git_context_enhanced(str(tmp_path))
+    assert context["is_git_repo"] is True
+    assert context["commit_hash"] is None
+    assert context["recent_commits"] == []
