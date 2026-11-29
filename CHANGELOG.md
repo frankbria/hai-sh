@@ -67,6 +67,15 @@ Not yet published to PyPI.
   trusted publishing (no stored token). A TestPyPI run installs the uploaded
   wheel back on Linux and macOS before it passes. See RELEASING.md.
 
+- **The prompt fits the model's context window** (#48): the context budget is
+  what's left of the window after hai's instructions, the request, the reply
+  (`num_predict`/`max_tokens`) and a 5% margin, capped by
+  `max_context_tokens`. The window is Ollama's `options.num_ctx`, or 4096
+  when unset (the server default), so gemma4:e2b no longer gets a prompt
+  that Ollama silently cuts from the start. Tokens are estimated at 3
+  characters each, rounded up. `hai --debug` shows the budget and what was
+  trimmed; a window too small for hai's own instructions prints a warning.
+
 - **File listing follows the request** (#41): the listing in the prompt is
   now filtered by the query (it never was), with request words of 3+ letters
   that aren't stopwords, and language words matched to extensions ("python"

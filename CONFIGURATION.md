@@ -494,6 +494,11 @@ Models without that capability get the request again without the flag.
 Passed to Ollama as-is (for example `seed`, `num_ctx`, `num_predict`). The
 token cap stops a model that falls into a repetition loop.
 
+hai sizes the prompt to fit `num_ctx`. When `num_ctx` isn't set, Ollama runs
+the model at its server default, and hai assumes 4096 tokens. Setting a larger
+`num_ctx` (for example `8192`) lets hai send more context, at the cost of more
+memory. See [`max_context_tokens`](#max_context_tokens).
+
 #### Setting Up Ollama
 
 **Installation**:
@@ -807,6 +812,39 @@ Git: feature-branch, 3 uncommitted changes, 2 staged files
 - Understanding project state
 
 ---
+
+### `max_context_tokens`
+
+**Type**: `integer`
+**Default**: `4000`
+**Range**: `500` to `16000`
+
+The most tokens hai spends on context (directory, git, history, files,
+memory). The model must also hold hai's instructions, your request and its
+reply, so hai gives the context only what's left of the model's window:
+
+```
+context = window - reply - instructions - request - margin   (at most max_context_tokens)
+```
+
+- **window**: `providers.ollama.options.num_ctx`, or 4096 if unset; for
+  OpenAI 128,000 (8,192 for `gpt-4`, 16,385 for `gpt-3.5-turbo`); 200,000 for
+  Anthropic.
+- **reply**: `options.num_predict` for Ollama (default 1024), `max_tokens` for
+  OpenAI and Anthropic.
+
+With `provider_priority`, this is worked out for each provider and the
+tightest one is used, since any of them may answer.
+- **margin**: 5% of the window, at least 64 tokens.
+
+Tokens are estimated at 3 characters each (and one per non-ASCII character),
+rounded up, which errs on the side of a shorter prompt. The current directory
+is never cut. Context sources are kept in priority order (directory,
+git, history, environment, files, memory). One that doesn't fit is cut at a
+line if more than 20 tokens are left, and left out otherwise; the ones after
+it can still use what's left. `hai --debug` shows the budget and what
+was cut. If even hai's instructions and your request don't fit (a very small
+`num_ctx`), hai prints a warning.
 
 ### Complete Context Example
 
