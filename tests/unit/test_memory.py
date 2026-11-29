@@ -2062,3 +2062,19 @@ def test_zero_scores_are_not_frequent():
     for cmd in ("ls", "pwd", "eza"):
         prefs.record_command(cmd)
     assert prefs.get_frequent_patterns(3) == ["eza"]
+
+
+@pytest.mark.unit
+def test_secret_assignments_are_not_recorded_as_preferences():
+    prefs = PersistentPreferences()
+    prefs.record_command("APP_AUTH=open" + "sesame42 ./run")
+    assert prefs.command_patterns == {}
+
+
+@pytest.mark.unit
+def test_faded_out_preferences_are_forgotten():
+    prefs = PersistentPreferences(learning_rate=0.5)
+    prefs.record_command("old")
+    for _ in range(30):
+        prefs.record_command("new")
+    assert "old" not in prefs.command_patterns

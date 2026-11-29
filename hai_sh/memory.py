@@ -962,15 +962,19 @@ class PersistentPreferences:
         # nothing too long to be a habit.
         from hai_sh.context import _is_sensitive_command
 
-        if len(command) > MAX_STORED_COMMAND_CHARS or _is_sensitive_command(command):
+        if (
+            len(command) > MAX_STORED_COMMAND_CHARS
+            or _is_sensitive_command(command)
+            or _SECRET_ASSIGNMENT.search(command)
+        ):
             return
         command = redact_sensitive_output(command)
 
         # Fade every score, then count this use: recent habits win
         keep = 1.0 - self.learning_rate
-        self.command_patterns = {
-            cmd: round(score * keep, 6) for cmd, score in self.command_patterns.items()
-        }
+        # A score faded below 0.0001 is a habit that's gone
+        faded = {cmd: round(score * keep, 6) for cmd, score in self.command_patterns.items()}
+        self.command_patterns = {cmd: score for cmd, score in faded.items() if score >= 0.0001}
         self.command_patterns[command] = self.command_patterns.get(command, 0) + 1
 
         # Enforce size limit (remove least used)
