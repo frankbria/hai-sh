@@ -851,10 +851,11 @@ CONTEXT_PRIORITY = {
 
 def _estimate_tokens(text: str) -> int:
     """
-    Estimate number of tokens in a string.
+    Estimate number of tokens in a string, erring on the high side.
 
-    Uses a simple heuristic: ~4 characters per token on average.
-    This is a rough estimate suitable for context budgeting.
+    English prose is about 4 characters per token, but paths, flags and code,
+    which make up most of hai's context, are closer to 3. Counting 3 (rounded
+    up) means the prompt fits the model's window even when the guess is off.
 
     Args:
         text: Text to estimate tokens for
@@ -864,8 +865,150 @@ def _estimate_tokens(text: str) -> int:
     """
     if not text:
         return 0
-    # Rough estimate: ~4 characters per token
-    return max(1, len(text) // 4)
+    return -(-len(text) // CHARS_PER_TOKEN)
+
+
+# ---------------------------------------------------------------- token budget
+
+CHARS_PER_TOKEN = 3
+
+# Context windows when the config doesn't give one. Ollama runs a model at the
+# server's default window, not the model's maximum, unless the request sets
+# options.num_ctx; 4096 is that default on current servers.
+DEFAULT_CONTEXT_WINDOWS = {
+    "ollama": 4096,
+    "openai": 128_000,
+    "anthropic": 200_000,
+    "local": 4096,
+}
+DEFAULT_REPLY_TOKENS = {"ollama": 1024, "openai": 1000, "anthropic": 1000, "local": 1024}
+
+
+def _provider_chain(config: dict[str, Any]) -> list[str]:
+    """Providers hai may use for this query, in order."""
+    return list(config.get("provider_priority") or [config.get("provider", "ollama")])
+
+
+def _provider_settings(config: dict[str, Any], name: str) -> dict[str, Any]:
+    settings = (config.get("providers") or {}).get(name) or {}
+    return settings if isinstance(settings, dict) else {}
+
+
+def _positive_int(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def get_context_window(config: dict[str, Any]) -> int:
+    """
+    The context window, in tokens, that the prompt must fit.
+
+    Ollama: providers.ollama.options.num_ctx, else the server default (4096).
+    Local: providers.local.context_size. OpenAI and Anthropic: their models'
+    windows. With a fallback chain the smallest window wins, since any
+    provider in it may end up answering.
+    """
+    windows = []
+    for name in _provider_chain(config):
+        settings = _provider_settings(config, name)
+        window = None
+        if name == "ollama":
+            window = _positive_int((settings.get("options") or {}).get("num_ctx"))
+        elif name == "local":
+            window = _positive_int(settings.get("context_size"))
+        windows.append(window or DEFAULT_CONTEXT_WINDOWS.get(name, 4096))
+    return min(windows)
+
+
+def get_reply_reserve(config: dict[str, Any]) -> int:
+    """
+    Tokens to keep free for the model's reply: Ollama's options.num_predict,
+    or max_tokens for OpenAI and Anthropic (the largest in a fallback chain).
+    """
+    reserves = []
+    for name in _provider_chain(config):
+        settings = _provider_settings(config, name)
+        if name == "ollama":
+            reserve = _positive_int((settings.get("options") or {}).get("num_predict"))
+        else:
+            reserve = _positive_int(settings.get("max_tokens"))
+        reserves.append(reserve or DEFAULT_REPLY_TOKENS.get(name, 1024))
+    return max(reserves)
+
+
+def _system_overhead_tokens(config: dict[str, Any]) -> int:
+    """Tokens the system prompt takes before any context is added."""
+    text = build_system_prompt(None)
+    # With format "schema", OllamaProvider appends the response schema hint.
+    if any(
+        name == "ollama" and _provider_settings(config, name).get("format", "schema") == "schema"
+        for name in _provider_chain(config)
+    ):
+        text = f"{text.rstrip()}\n\n{RESPONSE_SCHEMA_HINT}"
+    return _estimate_tokens(text)
+
+
+def compute_context_budget(config: dict[str, Any], query: str = "") -> dict[str, Any]:
+    """
+    Work out how many tokens the context may use for this query.
+
+    The model must hold the system prompt, the context, the query and the
+    reply. The context gets what's left after the others and a safety margin
+    (5% of the window, at least 64 tokens), capped by
+    context.max_context_tokens.
+
+    Returns:
+        dict: window, reply_reserve, overhead_tokens, query_tokens, margin,
+            budget (tokens for context) and overflow (True when the prompt
+            can't fit even without context)
+    """
+    context_config = config.get("context") or {}
+    window = get_context_window(config)
+    reply_reserve = get_reply_reserve(config)
+    overhead = _system_overhead_tokens(config)
+    query_tokens = _estimate_tokens(query)
+    margin = max(64, window // 20)
+    available = window - reply_reserve - overhead - query_tokens - margin
+    max_tokens = context_config.get("max_context_tokens", 4000)
+    return {
+        "window": window,
+        "reply_reserve": reply_reserve,
+        "overhead_tokens": overhead,
+        "query_tokens": query_tokens,
+        "margin": margin,
+        "budget": max(0, min(max_tokens, available)),
+        "overflow": available <= 0,
+    }
+
+
+def budget_warnings(report: dict[str, Any], debug: bool = False) -> list[str]:
+    """
+    Messages about the token budget for stderr.
+
+    An overflow (the prompt can't fit the model's window) is always reported,
+    since the model would lose the start of its instructions. Trimmed context
+    is normal and only reported with --debug.
+    """
+    if not report:
+        return []
+    lines = []
+    if report.get("overflow"):
+        lines.append(
+            f"Warning: hai's instructions and your request (~{report['overhead_tokens'] + report['query_tokens']}"
+            f" tokens) plus room for the reply ({report['reply_reserve']}) don't fit the model's"
+            f" context window ({report['window']} tokens). Raise providers.ollama.options.num_ctx"
+            " or shorten the request."
+        )
+    if debug:
+        lines.append(
+            f"Debug: context budget {report.get('used_tokens', 0)}/{report.get('budget', 0)} tokens"
+            f" (window {report.get('window')}, reply {report.get('reply_reserve')},"
+            f" instructions {report.get('overhead_tokens')}, request {report.get('query_tokens')})"
+        )
+        if report.get("truncated"):
+            lines.append(f"Debug: context truncated to fit: {', '.join(report['truncated'])}")
+        if report.get("dropped"):
+            lines.append(f"Debug: context dropped to fit: {', '.join(report['dropped'])}")
+    return lines
 
 
 def _calculate_relevance(context: str, query: str) -> float:
@@ -921,62 +1064,60 @@ def _calculate_relevance(context: str, query: str) -> float:
 def _budget_context(
     context_parts: dict[str, str],
     max_tokens: int,
+    report: Optional[dict[str, Any]] = None,
 ) -> dict[str, str]:
     """
     Budget context parts to fit within token limit.
 
-    Prioritizes higher-priority context sources and truncates
-    or removes lower-priority ones as needed.
+    Higher-priority sources (CONTEXT_PRIORITY) get the budget first. The
+    first one that doesn't fit is cut at a line boundary; the rest are left
+    out.
 
     Args:
         context_parts: Dictionary of context key -> content
         max_tokens: Maximum tokens allowed
+        report: Optional dict, filled with 'truncated' and 'dropped' part
+            names and 'used_tokens'
 
     Returns:
         dict: Budgeted context parts
     """
-    if not context_parts:
-        return {}
+    truncated: list[str] = []
+    dropped: list[str] = []
+    result: dict[str, str] = {}
 
-    if max_tokens <= 0:
-        # Return only essential CWD if present
-        if "cwd" in context_parts:
-            cwd_content = context_parts["cwd"]
-            if _estimate_tokens(cwd_content) <= 10:
-                return {"cwd": cwd_content}
-        return {}
+    if context_parts and max_tokens <= 0:
+        # Keep only a very short CWD line
+        cwd_content = context_parts.get("cwd")
+        if cwd_content is not None and _estimate_tokens(cwd_content) <= 10:
+            result["cwd"] = cwd_content
+        dropped = [k for k in context_parts if k not in result]
+    elif context_parts:
+        sorted_parts = sorted(
+            context_parts.items(),
+            key=lambda x: CONTEXT_PRIORITY.get(x[0], 0),
+            reverse=True
+        )
+        remaining_tokens = max_tokens
+        for key, content in sorted_parts:
+            content_tokens = _estimate_tokens(content)
+            if content_tokens <= remaining_tokens:
+                result[key] = content
+                remaining_tokens -= content_tokens
+            elif remaining_tokens > 20:
+                # Cut at a line boundary, leaving room for the "\n..." marker
+                max_chars = remaining_tokens * CHARS_PER_TOKEN - 4
+                cut = content[:max_chars].rsplit("\n", 1)[0]
+                result[key] = cut + "\n..."
+                truncated.append(key)
+                remaining_tokens = 0
+            else:
+                dropped.append(key)
 
-    # Sort by priority (highest first)
-    sorted_parts = sorted(
-        context_parts.items(),
-        key=lambda x: CONTEXT_PRIORITY.get(x[0], 0),
-        reverse=True
-    )
-
-    result = {}
-    remaining_tokens = max_tokens
-
-    for key, content in sorted_parts:
-        content_tokens = _estimate_tokens(content)
-
-        if content_tokens <= remaining_tokens:
-            # Fits entirely
-            result[key] = content
-            remaining_tokens -= content_tokens
-        elif remaining_tokens > 20:
-            # Truncate to fit (keep first part)
-            # Estimate chars from remaining tokens
-            max_chars = remaining_tokens * 4
-            truncated = content[:max_chars]
-            if len(truncated) < len(content):
-                truncated = truncated.rsplit('\n', 1)[0] + "\n..."
-            result[key] = truncated
-            remaining_tokens = 0
-        # else: skip this part
-
-        if remaining_tokens <= 0:
-            break
-
+    if report is not None:
+        report["truncated"] = truncated
+        report["dropped"] = dropped
+        report["used_tokens"] = sum(_estimate_tokens(v) for v in result.values())
     return result
 
 
@@ -984,6 +1125,7 @@ def collect_context(
     config: Optional[dict[str, Any]] = None,
     query: str = "",
     memory_manager: Optional["MemoryManager"] = None,
+    report: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """
     Collect context from all enabled sources with relevance filtering and budgeting.
@@ -997,6 +1139,9 @@ def collect_context(
         config: Configuration dictionary with context settings
         query: User's query for relevance calculation
         memory_manager: Optional MemoryManager instance for memory context
+        report: Optional dict, filled with the token budget
+            (compute_context_budget) and what _budget_context trimmed, for
+            budget_warnings()
 
     Returns:
         dict: Collected and budgeted context ready for prompt building
@@ -1015,7 +1160,6 @@ def collect_context(
     include_files = context_config.get("include_file_listing", False)
     include_session_memory = context_config.get("include_session_memory", False)
     include_dir_memory = context_config.get("include_directory_memory", False)
-    max_tokens = context_config.get("max_context_tokens", 4000)
     relevance_threshold = context_config.get("context_relevance_threshold", 0.3)
 
     # File listing settings
@@ -1117,8 +1261,13 @@ def collect_context(
                 filtered_parts[key] = content
         context_parts = filtered_parts
 
-    # Budget context
-    budgeted_parts = _budget_context(context_parts, max_tokens)
+    # Budget context: what fits beside the system prompt, query and reply
+    budget = compute_context_budget(config, query)
+    trim: dict[str, Any] = {}
+    budgeted_parts = _budget_context(context_parts, budget["budget"], report=trim)
+    if report is not None:
+        report.update(budget)
+        report.update(trim)
 
     # Convert to the format expected by build_system_prompt
     result: dict[str, Any] = {}

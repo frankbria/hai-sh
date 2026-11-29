@@ -19,7 +19,7 @@ from hai_sh.config import (
     get_available_provider,
 )
 from hai_sh.context import get_cwd_context, get_git_context, get_env_context, get_file_listing_context
-from hai_sh.prompt import build_system_prompt, generate_with_retry, collect_context
+from hai_sh.prompt import build_system_prompt, budget_warnings, generate_with_retry, collect_context
 from hai_sh.executor import execute_command
 from hai_sh import gum
 from hai_sh.memory import MemoryManager
@@ -526,7 +526,7 @@ def run_setup_wizard() -> int:
         print(gum.error(f"Config not saved: {e}"))
         return 1
     print()
-    print(gum.success(f"Configuration saved to ~/.hai/config.yaml"))
+    print(gum.success("Configuration saved to ~/.hai/config.yaml"))
 
     # Offer shell integration
     print()
@@ -938,11 +938,16 @@ def main():
 
         # Collect context using smart context injection
         # This includes memory, shell history, enhanced git, and relevance filtering
+        budget_report: dict = {}
         context = collect_context(
             config=config,
             query=user_query,
-            memory_manager=memory_manager
+            memory_manager=memory_manager,
+            report=budget_report,
         )
+        if not args.suggest_only:  # the shell binding reads stderr with stdout
+            for line in budget_warnings(budget_report, debug=debug_mode):
+                print(line, file=sys.stderr)
 
         # Build system prompt with context
         system_prompt = build_system_prompt(context)
