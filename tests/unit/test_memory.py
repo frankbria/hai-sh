@@ -1069,7 +1069,8 @@ def test_a_command_quoted_inside_a_request_is_checked(quote):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("assignment", ["MYSQL_PWD=Open" + "Sesame42", "API_TOKEN=open" + "sesame42", "db_password=open" + "sesame42"])
+@pytest.mark.parametrize("assignment", ["MYSQL_PWD=Open" + "Sesame42", "API_TOKEN=open" + "sesame42",
+                                        "db_password=open" + "sesame42", "REDISCLI_AUTH=open" + "sesame42"])
 def test_secret_assignments_in_a_request_are_not_stored(assignment):
     memory = SessionMemory()
     memory.add_interaction(f"why does {assignment} mysql fail", "", "", True)

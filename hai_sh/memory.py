@@ -65,7 +65,7 @@ def _request_holds_password(query: str) -> bool:
         if _has_inline_basic_auth(text) or _has_password_option(text):
             return True
     # NAME=value where the name says it's a secret (MYSQL_PWD=, API_TOKEN=)
-    if re.search(r"\b\w*(?:PWD|PASS|PASSWORD|TOKEN|SECRET|KEY)\w*=\S", query, re.IGNORECASE):
+    if re.search(r"\b\w*(?:PWD|PASS|PASSWORD|TOKEN|SECRET|KEY|AUTH|CRED)\w*=\S", query, re.IGNORECASE):
         return True
     return bool(re.search(r"-p\S+", query) and "mysql" in query.lower())
 
