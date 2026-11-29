@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from hai_sh import __version__, init_hai_directory
-from hai_sh.app_mode import is_app_mode, run_app_mode
+from hai_sh.app_mode import is_app_mode
 from hai_sh.config import (
     check_context_and_memory,
     load_config,
@@ -27,7 +27,14 @@ from hai_sh.memory import MemoryManager
 from hai_sh.providers.ollama import DEFAULT_OLLAMA_MODEL, OllamaModelNotFoundError
 from hai_sh import model_flow
 from hai_sh.output import should_use_color
-from hai_sh.schema import validate_config_dict
+from hai_sh.config import validate_config_dict  # loads the schema when called
+
+
+def run_app_mode(config, query=None):
+    """hai_sh.app_mode.run_app_mode; the TUI loads only in app mode."""
+    from hai_sh import app_mode
+
+    return app_mode.run_app_mode(config, query)
 
 # Module logger for debug output
 _logger = logging.getLogger(__name__)

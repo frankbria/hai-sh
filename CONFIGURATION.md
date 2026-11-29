@@ -814,6 +814,28 @@ Git: feature-branch, 3 uncommitted changes, 2 staged files
 
 ---
 
+### `parallel_collection`, `collection_timeout_ms`
+
+hai collects git state, the file listing, shell history and environment side
+by side, and waits at most `collection_timeout_ms` (default 500) for them. A
+source that takes longer (a huge repository, a slow network filesystem) is
+left out of that request rather than holding it up; `hai --debug` names it.
+`parallel_collection: false` collects them one after another, with no time
+limit.
+
+### `cache_ttl_seconds`
+
+**Type**: `integer` (0-3600)
+**Default**: `30`
+
+hai keeps the git context it collected in `~/.hai/cache/` (mode 600) and
+reuses it for this many seconds, unless git's state changed meanwhile: a
+commit, checkout, `git add`, stash, or a file added or removed in the
+directory. Editing a file git already tracks isn't noticed until the time is
+up, which is why it's short. `0` turns the cache off. At most 50 entries are
+kept. hai runs git with `--no-optional-locks`, so it never rewrites your
+index.
+
 ### Shell session: `include_aliases`, `env_include`, `env_exclude`
 
 ```yaml
