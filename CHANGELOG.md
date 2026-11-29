@@ -90,6 +90,14 @@ Not yet published to PyPI.
   written by earlier versions is unsigned, so it's ignored once and then
   rebuilt.
 
+- **Long context is summarised** (#49): a run of the same command in
+  history is one line (`git status (×3)`), the 100 commands before the
+  newest ones are summed up by program
+  (`Earlier (100 commands): git 34, pytest 12, ...`), and a cut file listing
+  says what it left out (`… not shown: 230 entries (180 .js, 40 .md, ...)`).
+  `context.history_summary_window` (0 turns it off) and
+  `context.summary_top` set the size.
+
 - **The prompt fits the model's context window** (#48): the context budget is
   what's left of the window after hai's instructions, the request, the reply
   (`num_predict`/`max_tokens`) and a 5% margin, capped by

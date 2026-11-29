@@ -756,10 +756,16 @@ def test_only_the_newest_commands_are_checked(monkeypatch, tmp_path):
     real_check = ctx._is_sensitive_command
     monkeypatch.setattr(ctx, "_is_sensitive_command", lambda c: checked.append(c) or real_check(c))
 
-    context = get_shell_history(length=10)
+    context = get_shell_history(length=10, summary_window=0)
 
     assert context["commands"] == [f"cmd{i}" for i in range(490, 500)]
-    assert len(checked) == 10
+    # The 10 newest, plus one more to see whether the oldest kept run goes on
+    assert len(checked) == 11
+
+    # With the "Earlier" summary (#49), the next summary_window are checked too
+    checked.clear()
+    get_shell_history(length=10, summary_window=100)
+    assert len(checked) == 110
 
 
 @pytest.mark.unit
