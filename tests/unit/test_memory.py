@@ -1607,11 +1607,13 @@ def test_hai_dir_gitignore_keeps_the_key_and_history_private(tmp_path, monkeypat
 
 
 @pytest.mark.unit
-def test_existing_hai_dir_gitignore_is_left_alone(tmp_path, monkeypatch):
+def test_existing_hai_dir_gitignore_gets_the_missing_private_rules(tmp_path, monkeypatch):
     from hai_sh.memory import _memory_key
 
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".hai").mkdir()
-    (tmp_path / ".hai" / ".gitignore").write_text("mine\n")
+    (tmp_path / ".hai" / ".gitignore").write_text("mine\nsessions/\n")
     _memory_key()
-    assert (tmp_path / ".hai" / ".gitignore").read_text() == "mine\n"
+    lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
+    assert lines[:2] == ["mine", "sessions/"]
+    assert "memory.key" in lines and lines.count("sessions/") == 1

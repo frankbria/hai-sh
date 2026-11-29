@@ -130,8 +130,22 @@ def _ignore_private_files(hai_dir: Path) -> None:
     gitignore = hai_dir / ".gitignore"
     try:
         fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    except FileExistsError:
+        # The user's own: add whichever of hai's rules it lacks
+        if gitignore.is_symlink() or not gitignore.is_file():
+            return
+        try:
+            content = gitignore.read_text(encoding="utf-8", errors="replace")
+            present = {line.strip() for line in content.splitlines()}
+            missing = [rule for rule in _HAI_DIR_PRIVATE if rule not in present]
+            if missing:
+                with open(gitignore, "a") as f:
+                    f.write(("\n" if content and not content.endswith("\n") else "") + "\n".join(missing) + "\n")
+        except OSError:
+            pass
+        return
     except OSError:
-        return  # there is one already (the user's), or it can't be made
+        return
     with os.fdopen(fd, "w") as f:
         f.write("# hai's private files\n" + "\n".join(_HAI_DIR_PRIVATE) + "\n")
 
