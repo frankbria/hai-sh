@@ -13,6 +13,8 @@ Also includes smart context injection with:
 import json
 import os
 import re
+import threading
+import time
 from typing import Any, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -1051,6 +1053,11 @@ def budget_warnings(report: dict[str, Any], debug: bool = False) -> list[str]:
                 if relevance.get("dropped"):
                     line += f"; dropped: {', '.join(relevance['dropped'])}"
                 lines.append(line)
+        collection = report.get("collection") or {}
+        if collection.get("timed_out"):
+            lines.append(f"Debug: context sources too slow, left out: {', '.join(collection['timed_out'])}")
+        if collection.get("failed"):
+            lines.append(f"Debug: context sources that failed: {', '.join(collection['failed'])}")
         if report.get("truncated"):
             lines.append(f"Debug: context truncated to fit: {', '.join(report['truncated'])}")
         if report.get("dropped"):
@@ -1304,6 +1311,70 @@ def _budget_context(
     return result
 
 
+DEFAULT_COLLECTION_TIMEOUT_MS = 500
+
+
+def run_collectors(
+    collectors: dict[str, Any],
+    timeout: float = DEFAULT_COLLECTION_TIMEOUT_MS / 1000,
+    parallel: bool = True,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """
+    Run context collectors (name -> function returning text), side by side.
+
+    In parallel mode each runs in a daemon thread, and hai waits at most
+    `timeout` seconds in all; a source still running then is left out (a
+    daemon thread doesn't keep hai from exiting, and git has its own 5 s
+    limit). Sequential mode (parallel=False, or when a thread can't be
+    started) runs them one after another with no time limit. A collector
+    that raises is skipped. Empty results are dropped.
+
+    Returns:
+        tuple: (results, report) where report has 'timed_out' and 'failed'
+            (names) and 'mode' ('parallel' or 'sequential')
+    """
+    report: dict[str, Any] = {"timed_out": [], "failed": [], "mode": "parallel"}
+    results: dict[str, str] = {}
+    outcomes: dict[str, tuple[bool, Any]] = {}
+
+    def run(name: str, fn: Any) -> None:
+        try:
+            outcomes[name] = (True, fn())
+        except Exception as e:  # a broken source must not break the request
+            outcomes[name] = (False, e)
+
+    started = []
+    if parallel and len(collectors) > 1:
+        try:
+            for name, fn in collectors.items():
+                thread = threading.Thread(target=run, args=(name, fn), daemon=True, name=f"hai-{name}")
+                thread.start()
+                started.append((name, thread))
+        except RuntimeError:
+            started = []  # couldn't start threads: run them here instead
+    if started and len(started) == len(collectors):
+        deadline = time.monotonic() + timeout
+        for name, thread in started:
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                report["timed_out"].append(name)
+    else:
+        report["mode"] = "sequential"
+        for name, fn in collectors.items():
+            if name not in outcomes:
+                run(name, fn)
+
+    for name in collectors:
+        if name in report["timed_out"] or name not in outcomes:
+            continue
+        ok, value = outcomes[name]
+        if not ok:
+            report["failed"].append(name)
+        elif value:
+            results[name] = value
+    return results, report
+
+
 def collect_context(
     config: Optional[dict[str, Any]] = None,
     query: str = "",
@@ -1360,62 +1431,45 @@ def collect_context(
     except OSError:
         context_parts["cwd"] = "Current directory: unknown"
 
-    # Git context
+    # Sources that touch the disk or run git are collected side by side,
+    # each skipped if it isn't done within collection_timeout_ms (#50)
+    from hai_sh import context as ctx
+
+    def collect_git() -> str:
+        git_context = ctx.get_git_context_enhanced()
+        return ctx.format_git_context_enhanced(git_context) if git_context.get("is_git_repo") else ""
+
+    def collect_env() -> str:
+        return ctx.format_env_context(ctx.get_env_context())
+
+    def collect_files() -> str:
+        return ctx.format_file_listing_context(ctx.get_file_listing_context(
+            max_files=file_max_files,
+            max_depth=file_max_depth,
+            show_hidden=file_show_hidden,
+            query=query or None,
+        ))
+
+    def collect_history() -> str:
+        return ctx.format_shell_history(ctx.get_shell_history(length=history_length))
+
+    collectors = {}
     if include_git:
-        try:
-            from hai_sh.context import get_git_context_enhanced, format_git_context_enhanced
-            git_context = get_git_context_enhanced()
-            if git_context.get("is_git_repo"):
-                formatted_git = format_git_context_enhanced(git_context)
-                context_parts["git"] = formatted_git
-        except ImportError:
-            pass
-        except Exception:
-            pass
-
-    # Environment context
+        collectors["git"] = collect_git
     if include_env:
-        try:
-            from hai_sh.context import get_env_context, format_env_context
-            env_context = get_env_context()
-            formatted_env = format_env_context(env_context)
-            if formatted_env:
-                context_parts["env"] = formatted_env
-        except ImportError:
-            pass
-        except Exception:
-            pass
-
-    # File listing
+        collectors["env"] = collect_env
     if include_files:
-        try:
-            from hai_sh.context import get_file_listing_context, format_file_listing_context
-            files_context = get_file_listing_context(
-                max_files=file_max_files,
-                max_depth=file_max_depth,
-                show_hidden=file_show_hidden,
-                query=query or None,
-            )
-            formatted_files = format_file_listing_context(files_context)
-            if formatted_files:
-                context_parts["files"] = formatted_files
-        except ImportError:
-            pass
-        except Exception:
-            pass
-
-    # Shell history
+        collectors["files"] = collect_files
     if include_history:
-        try:
-            from hai_sh.context import get_shell_history, format_shell_history
-            history_context = get_shell_history(length=history_length)
-            formatted_history = format_shell_history(history_context)
-            if formatted_history:
-                context_parts["shell_history"] = formatted_history
-        except ImportError:
-            pass
-        except Exception:
-            pass
+        collectors["shell_history"] = collect_history
+    collected, collection = run_collectors(
+        collectors,
+        timeout=context_config.get("collection_timeout_ms", DEFAULT_COLLECTION_TIMEOUT_MS) / 1000,
+        parallel=context_config.get("parallel_collection", True),
+    )
+    context_parts.update(collected)
+    if report is not None:
+        report["collection"] = collection
 
     # Memory context
     memory_config = config.get("memory", {})

@@ -79,6 +79,13 @@ Not yet published to PyPI.
   `directory_max_patterns`, `persistent_max_patterns`) are now honoured;
   hai read other names before.
 
+- **Context is collected side by side, with a time limit** (#50): git
+  state, the file listing, history and environment are collected in
+  parallel, and a source that isn't back within
+  `context.collection_timeout_ms` (default 500) is left out instead of
+  holding up the request (a 1 s git call now costs 0.3–0.5 s, not 1 s).
+  `context.parallel_collection: false` goes back to one after another.
+
 - **The prompt fits the model's context window** (#48): the context budget is
   what's left of the window after hai's instructions, the request, the reply
   (`num_predict`/`max_tokens`) and a 5% margin, capped by
