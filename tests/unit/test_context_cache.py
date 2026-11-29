@@ -127,3 +127,45 @@ def test_collect_context_reuses_git_context_and_is_faster(sample_git_repo, monke
     third = collect_context(config=config, query="git status")
     assert len(calls) == 2
     assert "1 staged" in third["git"]["formatted"]
+
+
+@pytest.mark.unit
+def test_git_environment_overrides_are_part_of_the_key(tmp_path, monkeypatch):
+    cache = ContextCache(tmp_path / "cache", ttl_seconds=30)
+    calls = []
+
+    def compute():
+        calls.append(1)
+        return len(calls)
+
+    from hai_sh.context_cache import cache_key
+
+    monkeypatch.setenv("GIT_DIR", "/repo/a/.git")
+    cache.get_or_compute("git", cache_key("/work"), "fp", compute)
+    monkeypatch.setenv("GIT_DIR", "/repo/b/.git")
+    assert cache.get_or_compute("git", cache_key("/work"), "fp", compute) == 2
+
+
+@pytest.mark.unit
+def test_a_fetch_changes_the_fingerprint(sample_git_repo):
+    fp = git_fingerprint(str(sample_git_repo))
+    (sample_git_repo / ".git" / "FETCH_HEAD").write_text("x")
+    assert git_fingerprint(str(sample_git_repo)) != fp
+
+
+@pytest.mark.unit
+def test_linked_worktree_refs_come_from_the_common_dir(sample_git_repo, tmp_path):
+    wt = tmp_path / "wt"
+    _git(sample_git_repo, "worktree", "add", "-q", str(wt), "-b", "side")
+    fp = git_fingerprint(str(wt))
+    (wt / "x.txt").write_text("x")
+    _git(wt, "stash", "push", "-u", "-m", "s")
+    assert git_fingerprint(str(wt)) != fp
+
+
+@pytest.mark.unit
+def test_undecodable_path_bytes_do_not_break_the_cache(tmp_path):
+    cache = ContextCache(tmp_path / "cache", ttl_seconds=30)
+    key = "/work/" + b"bad\xff".decode("utf-8", "surrogateescape")
+    assert cache.get_or_compute("git", key, "fp", lambda: 1) == 1
+    assert cache.get_or_compute("git", key, "fp", lambda: 2) == 1

@@ -5,8 +5,11 @@ Collecting git context takes a few git processes (~10 ms each on macOS), and
 a user often asks several things in a row in the same directory. The cache
 keeps such a result in ~/.hai/cache/ for a short time (context.cache_ttl_seconds,
 default 30) and drops it as soon as its fingerprint changes: for git, the
-modification times of HEAD, the index, the stash ref and the directory, so a
-commit, a `git add`, a checkout, a stash, or a new or deleted file all count.
+modification times of HEAD and its branch ref, the index, the stash ref,
+packed-refs, FETCH_HEAD and the directory, so a commit, a `git add`, a
+checkout, a stash, a fetch, or a file added or removed in the directory all
+count. Git environment overrides (GIT_DIR, GIT_WORK_TREE, ...) are part of
+the key.
 
 An edit to a file git already tracks changes none of those, so the dirty
 state can be up to one TTL old; that's why the TTL is short.
@@ -57,6 +60,26 @@ def _git_dir(directory: Path) -> Optional[Path]:
     return None
 
 
+# Environment variables that change which repository or index git reads
+_GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
+
+
+def cache_key(directory: str) -> str:
+    """The cache key for a directory's git context: the directory plus any
+    git environment overrides, which point git elsewhere."""
+    overrides = [f"{name}={os.environ[name]}" for name in _GIT_ENV if name in os.environ]
+    return "\0".join([directory, *overrides])
+
+
+def _common_dir(git_dir: Path) -> Path:
+    """Where a linked worktree keeps shared refs (branches, stash)."""
+    try:
+        common = (git_dir / "commondir").read_text().strip()
+    except OSError:
+        return git_dir
+    return (git_dir / common).resolve()
+
+
 def git_fingerprint(directory: str) -> str:
     """
     A string that changes when the git state of `directory` may have:
@@ -67,14 +90,18 @@ def git_fingerprint(directory: str) -> str:
     git_dir = _git_dir(path)
     if git_dir is None:
         return f"nogit:{_mtime(path)}"
+    common = _common_dir(git_dir)
     parts = [str(git_dir), _mtime(path), _mtime(git_dir / "HEAD"), _mtime(git_dir / "index")]
     try:
         head = (git_dir / "HEAD").read_text().strip()
     except OSError:
         head = ""
     if head.startswith("ref:"):
-        parts.append(_mtime(git_dir / head[len("ref:"):].strip()))
-    parts.append(_mtime(git_dir / "refs" / "stash"))
+        parts.append(_mtime(common / head[len("ref:"):].strip()))
+    parts.append(_mtime(common / "refs" / "stash"))
+    parts.append(_mtime(common / "packed-refs"))
+    # Every fetch writes FETCH_HEAD: upstream (ahead/behind) may have moved
+    parts.append(_mtime(common / "FETCH_HEAD"))
     return "|".join(parts)
 
 
@@ -95,7 +122,8 @@ class ContextCache:
         self.max_entries = max_entries
 
     def _path(self, source: str, key: str) -> Path:
-        digest = hashlib.sha256(f"{source}\0{key}".encode()).hexdigest()[:32]
+        # surrogateescape: a path with bytes that aren't UTF-8 still has a key
+        digest = hashlib.sha256(f"{source}\0{key}".encode("utf-8", "surrogateescape")).hexdigest()[:32]
         return self.directory / f"ctx-{source}-{digest}.json"
 
     def get_or_compute(self, source: str, key: str, fingerprint: str, compute: Callable[[], Any]) -> Any:
@@ -127,7 +155,7 @@ class ContextCache:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=self.directory, prefix=".tmp-", suffix=".json")
             try:
-                with os.fdopen(fd, "w") as f:
+                with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
                     json.dump(entry, f)
                 os.replace(tmp, path)
             except BaseException:

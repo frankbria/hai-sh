@@ -1364,13 +1364,13 @@ def collect_context(
     if include_git:
         try:
             from hai_sh.context import get_git_context_enhanced, format_git_context_enhanced
-            from hai_sh.context_cache import ContextCache, git_fingerprint
+            from hai_sh.context_cache import ContextCache, cache_key, git_fingerprint
 
             # Reused between runs while git's state is unchanged (#51)
             cwd_now = os.getcwd()
             cache = ContextCache(ttl_seconds=context_config.get("cache_ttl_seconds", 30))
             git_context = cache.get_or_compute(
-                "git", cwd_now, git_fingerprint(cwd_now), get_git_context_enhanced
+                "git", cache_key(cwd_now), git_fingerprint(cwd_now), get_git_context_enhanced
             )
             if git_context.get("is_git_repo"):
                 formatted_git = format_git_context_enhanced(git_context)
