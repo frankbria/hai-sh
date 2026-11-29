@@ -979,8 +979,8 @@ def compute_context_budget(config: dict[str, Any], query: str = "") -> dict[str,
     Returns:
         dict: window, reply_reserve, overhead_tokens and margin (of the
             provider that leaves the least room), query_tokens, budget
-            (tokens for context) and overflow (True when the prompt can't fit
-            even without context)
+            (tokens for context) and overflow (True when the instructions,
+            request and reply alone don't fit the window)
     """
     context_config = config.get("context") or {}
     max_tokens = context_config.get("max_context_tokens", 4000)
@@ -995,20 +995,23 @@ def compute_context_budget(config: dict[str, Any], query: str = "") -> dict[str,
             "overhead_tokens": _system_overhead_tokens(config, name),
             "margin": max(64, window // 20),
         }
-        candidate["available"] = (
-            window - candidate["reply_reserve"] - candidate["overhead_tokens"]
-            - query_tokens - candidate["margin"]
+        # Room left once the instructions, request and reply are in; the
+        # margin comes off the context budget, not the overflow check.
+        candidate["room"] = (
+            window - candidate["reply_reserve"] - candidate["overhead_tokens"] - query_tokens
         )
+        candidate["available"] = candidate["room"] - candidate["margin"]
         if tightest is None or candidate["available"] < tightest["available"]:
             tightest = candidate
 
     assert tightest is not None  # the chain always has at least one provider
     available = tightest.pop("available")
+    room = tightest.pop("room")
     return {
         **tightest,
         "query_tokens": query_tokens,
         "budget": max(0, min(max_tokens, available)),
-        "overflow": available <= 0,
+        "overflow": room <= 0,
     }
 
 
@@ -1254,6 +1257,13 @@ def _budget_context(
                 # whatever the cut leaves unused stays available.
                 max_chars = remaining_tokens * CHARS_PER_TOKEN - 4
                 cut = content[:max_chars].rsplit("\n", 1)[0] + "\n..."
+                # The cut assumes ASCII; text with non-ASCII characters costs
+                # more, so drop lines until it fits.
+                while _estimate_tokens(cut) > remaining_tokens and "\n" in cut[:-4]:
+                    cut = cut[:-4].rsplit("\n", 1)[0] + "\n..."
+                if _estimate_tokens(cut) > remaining_tokens:
+                    dropped.append(key)
+                    continue
                 result[key] = cut
                 truncated.append(key)
                 remaining_tokens -= _estimate_tokens(cut)
