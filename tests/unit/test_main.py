@@ -885,3 +885,27 @@ def test_main_warns_when_the_prompt_cannot_fit_the_model_window():
 def test_main_budget_warning_stays_out_of_suggest_only_output():
     stderr = _run_main_with_tiny_window(['hai', '--suggest-only', 'what', 'is', 'my', 'ip'])
     assert "context window" not in stderr
+
+
+@pytest.mark.unit
+def test_main_budgets_for_the_provider_that_answers():
+    """An unused small-window Ollama later in the chain mustn't shrink OpenAI's context."""
+    mock_config = {
+        'provider': 'openai',
+        'provider_priority': ['openai', 'ollama'],
+        'providers': {
+            'openai': {'model': 'gpt-4o-mini'},
+            'ollama': {'model': 'gemma4:e2b', 'options': {'num_ctx': 1024, 'num_predict': 1024}},
+        },
+    }
+    result = Mock(provider=Mock(), provider_name='openai', had_fallback=False)
+    reply = {"conversation": "Nothing to run.", "command": "", "confidence": 90}
+    with patch('sys.argv', ['hai', 'what', 'is', 'my', 'ip']):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.load_config', return_value=mock_config):
+                with patch('hai_sh.__main__.get_available_provider', return_value=result):
+                    with patch('hai_sh.__main__.generate_with_retry', return_value=reply):
+                        with patch('sys.stderr', new_callable=io.StringIO) as err:
+                            with patch('sys.stdout', new_callable=io.StringIO):
+                                main()
+    assert "context window" not in err.getvalue()
