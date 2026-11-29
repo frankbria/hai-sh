@@ -1828,3 +1828,11 @@ def test_a_fifo_key_file_is_not_read(tmp_path, monkeypatch):
     (tmp_path / ".hai").mkdir()
     os.mkfifo(tmp_path / ".hai" / "memory.key")
     assert _memory_key() is None
+
+
+@pytest.mark.unit
+def test_project_memory_skips_secret_assignments():
+    memory = DirectoryMemory()
+    memory.add_pattern("DB_PASS=" + "abc12" + " ./migrate.sh")
+    memory.add_pattern("make test")
+    assert memory.patterns == ["make test"]

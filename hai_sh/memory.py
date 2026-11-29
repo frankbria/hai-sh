@@ -744,7 +744,8 @@ class DirectoryMemory:
         # shell-history filter would reject (mysql -p..., -u user:pass, ...)
         from hai_sh.context import _is_sensitive_command
 
-        if not command or _is_sensitive_command(command[:MAX_REDACTED_RESULT_CHARS]):
+        text = command[:MAX_REDACTED_RESULT_CHARS] if command else ""
+        if not text or _is_sensitive_command(text) or _SECRET_ASSIGNMENT.search(text):
             return
         command = _stored_text(command[:MAX_REDACTED_RESULT_CHARS], MAX_STORED_COMMAND_CHARS)
         if not command:
