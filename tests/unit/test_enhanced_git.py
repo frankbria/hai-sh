@@ -845,3 +845,20 @@ def test_secrets_in_stash_and_commit_messages_are_redacted():
     assert secret not in formatted
     assert "c" * 30 not in formatted
     assert "REDACTED" in formatted
+
+
+@pytest.mark.unit
+def test_credentials_in_file_names_are_redacted():
+    name = "TOKEN=" + "e" * 30 + ".txt"
+    formatted = format_git_context_enhanced(_dirty_context(untracked=[name]))
+    assert "e" * 30 not in formatted
+
+
+@pytest.mark.unit
+def test_long_stash_description_is_capped():
+    context = _dirty_context()
+    context["stash_count"] = 1
+    context["stashes"] = [{"ref": "stash@{0}", "message": "On main: " + "x" * 20_000}]
+    line = [ln for ln in format_git_context_enhanced(context).splitlines() if "stash@{0}" in ln][0]
+    assert len(line) < 120
+    assert line.endswith("...")

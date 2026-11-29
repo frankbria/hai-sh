@@ -1602,6 +1602,7 @@ def get_git_context_enhanced(
 # The prompt goes to a small local model, so dirty paths and stashes are capped.
 GIT_MAX_PATHS_SHOWN = 5
 GIT_MAX_STASHES_SHOWN = 3
+GIT_MAX_STASH_MESSAGE_CHARS = 80
 
 
 def _one_line(text: str) -> str:
@@ -1614,7 +1615,7 @@ def _one_line(text: str) -> str:
 
 def _format_path_list(paths: list[str], limit: int = GIT_MAX_PATHS_SHOWN) -> str:
     """Join paths with commas, showing at most `limit` and a '(+N more)' count."""
-    shown = ", ".join(_one_line(p) for p in paths[:limit])
+    shown = ", ".join(_one_line(redact_sensitive_output(p)) for p in paths[:limit])
     if len(paths) > limit:
         shown += f" (+{len(paths) - limit} more)"
     return shown
@@ -1698,6 +1699,8 @@ def format_git_context_enhanced(context: dict[str, Any]) -> str:
         lines.append(f"Stashes: {stash_count}")
         for stash in context.get("stashes", [])[:GIT_MAX_STASHES_SHOWN]:
             message = redact_sensitive_output(stash.get("message", ""))
+            if len(message) > GIT_MAX_STASH_MESSAGE_CHARS:
+                message = message[:GIT_MAX_STASH_MESSAGE_CHARS - 3] + "..."
             lines.append(f"  - {_one_line(stash.get('ref', '?'))}: {_one_line(message)}")
 
     # Recent commits (show up to 3)
