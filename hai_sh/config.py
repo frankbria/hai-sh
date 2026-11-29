@@ -56,6 +56,8 @@ DEFAULT_CONFIG = {
     "context": {
         "include_history": True,
         "history_length": 10,
+        "history_summary_window": 100,
+        "summary_top": 5,
         "include_env_vars": True,
         "include_git_state": True,
         "cache_ttl_seconds": 30,

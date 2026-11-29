@@ -858,7 +858,8 @@ def get_file_listing_context(
     max_files: int = 20,
     max_depth: int = 1,
     show_hidden: bool = False,
-    query: Optional[str] = None
+    query: Optional[str] = None,
+    summary_top: int = 4,
 ) -> dict[str, Any]:
     """
     Collect file listing with efficient directory traversal.
@@ -973,6 +974,20 @@ def get_file_listing_context(
         # How many entries the query matched, when it narrowed the listing
         context["matched_count"] = len(ranked) if len(ranked) < len(all_files) else None
 
+        # What the listing leaves out, by kind, so the model knows it's there
+        rest = ranked[max_files:]
+        kinds: dict[str, int] = {}
+        for entry in rest:
+            if entry["type"] == "dir":
+                kind = "directories"
+            else:
+                kind = os.path.splitext(entry["name"])[1].lower() or "no extension"
+            kinds[kind] = kinds.get(kind, 0) + 1
+        context["not_shown"] = {
+            "count": len(rest),
+            "kinds": sorted(kinds.items(), key=lambda x: (-x[1], x[0]))[:summary_top],
+        }
+
         files = []
         for file_info in selected:
             entry = file_info.pop("_entry")
@@ -1064,6 +1079,12 @@ def format_file_listing_context(context: dict[str, Any]) -> str:
                     lines.append(f"  {name} ({size_str})")
                 else:
                     lines.append(f"  {name}")
+
+    not_shown = context.get("not_shown") or {}
+    if not_shown.get("count"):
+        kinds = ", ".join(f"{n} {kind}" for kind, n in not_shown.get("kinds", []))
+        more = "+" if context.get("scan_limited") else ""
+        lines.append(f"  … not shown: {not_shown['count']}{more} entries" + (f" ({kinds})" if kinds else ""))
 
     # Footer if truncated
     if truncated and matched is None:
@@ -1462,7 +1483,38 @@ def _parse_fish_history(content: str) -> list[str]:
     return commands
 
 
-def get_shell_history(length: int = 10) -> dict[str, Any]:
+_WRAPPERS = frozenset(("sudo", "doas", "env", "time", "nohup", "exec", "command", "builtin", "nice"))
+# sudo/env options that take a value (sudo -u root, env -u NAME)
+_WRAPPER_OPTIONS_WITH_VALUE = frozenset(("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-n", "-S"))
+
+
+def _program_name(command: str) -> str:
+    """The program a command runs: skips VAR=value and wrappers (sudo, env,
+    time, ...) with their options."""
+    words = command.split()
+    i = 0
+    after_wrapper = False
+    while i < len(words):
+        word = words[i]
+        if "=" in word.split("/")[0] and not word.startswith("-"):
+            i += 1  # FOO=1 make
+            continue
+        if word in _WRAPPERS:
+            after_wrapper = True
+            i += 1
+            continue
+        if after_wrapper and word.startswith("-"):
+            i += 2 if word in _WRAPPER_OPTIONS_WITH_VALUE else 1
+            continue
+        return os.path.basename(word)
+    return ""
+
+
+def get_shell_history(
+    length: int = 10,
+    summary_window: int = 100,
+    summary_top: int = 5,
+) -> dict[str, Any]:
     """
     Collect shell history from the current shell's history file.
 
@@ -1494,6 +1546,9 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
         "shell_type": "unknown",
         "total_count": 0,
         "filtered_count": 0,
+        "repeats": [],
+        "earlier": [],
+        "earlier_total": 0,
         "error": None,
     }
 
@@ -1543,20 +1598,42 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
 
         context["total_count"] = len(all_commands)
 
-        # Walk back from the newest command until `length` are kept. Older
-        # ones never reach the prompt, so they aren't checked at all.
+        # Walk back from the newest command until `length` are kept, folding
+        # a run of the same command into one entry with its count. The next
+        # `summary_window` commands are only counted by program, for the
+        # "Earlier" line; anything older isn't checked at all.
         kept: list[str] = []
+        repeats: list[int] = []
+        earlier: dict[str, int] = {}
+        earlier_total = 0
         filtered_count = 0
+        in_earlier = False  # past the kept commands, counting for "Earlier"
         for command in reversed(all_commands):
-            if len(kept) >= length:
+            if in_earlier and earlier_total >= summary_window:
                 break
             if len(command) > HISTORY_MAX_COMMAND_LENGTH or _is_sensitive_command(command):
-                filtered_count += 1
-            else:
+                if not in_earlier:
+                    filtered_count += 1
+                continue
+            if not in_earlier and kept and kept[-1] == command:
+                repeats[-1] += 1  # the run goes on
+            elif len(kept) < length:
                 kept.append(command)
+                repeats.append(1)
+            else:
+                in_earlier = True
+                if earlier_total >= summary_window:
+                    break
+                program = _program_name(command)
+                if program:
+                    earlier[program] = earlier.get(program, 0) + 1
+                earlier_total += 1
 
         context["filtered_count"] = filtered_count
         context["commands"] = kept[::-1]
+        context["repeats"] = repeats[::-1]
+        context["earlier"] = sorted(earlier.items(), key=lambda x: (-x[1], x[0]))[:summary_top]
+        context["earlier_total"] = earlier_total
 
     except Exception as e:
         context["error"] = f"Unexpected error: {e}"
@@ -1601,13 +1678,22 @@ def format_shell_history(context: dict[str, Any]) -> str:
     # Limit display to reasonable number
     display_commands = commands[-10:]  # Show at most 10
 
-    for i, cmd in enumerate(display_commands, 1):
+    repeats = context.get("repeats") or [1] * len(commands)
+    display_repeats = repeats[-len(display_commands):]
+    for i, (cmd, times) in enumerate(zip(display_commands, display_repeats), 1):
         # A multi-line command stays on its numbered line
         cmd = cmd.replace("\r", "").replace("\n", "\\n")
         # Truncate very long commands
         if len(cmd) > 80:
             cmd = cmd[:77] + "..."
-        lines.append(f"  {i}. {cmd}")
+        suffix = f" (×{times})" if times > 1 else ""
+        lines.append(f"  {i}. {cmd}{suffix}")
+
+    # Older commands, summarised by program
+    earlier = context.get("earlier") or []
+    if earlier:
+        counts = ", ".join(f"{program} {count}" for program, count in earlier)
+        lines.append(f"  Earlier ({context.get('earlier_total', 0)} commands): {counts}")
 
     # Footer with filtering info if applicable
     if filtered_count > 0:
