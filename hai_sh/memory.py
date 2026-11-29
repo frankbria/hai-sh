@@ -143,7 +143,7 @@ def _ignore_private_files(hai_dir: Path) -> bool:
             # it isn't ignored, so it's added again after the negation
             ignored: dict[str, bool] = {}
             for line in content.splitlines():
-                rule = line.rstrip()
+                rule = line.rstrip("\r").rstrip(" ")  # git trims trailing spaces only, not tabs
                 if not rule or rule.startswith("#"):
                     continue
                 pattern = rule.lstrip("!").lstrip("/")
@@ -676,7 +676,7 @@ class DirectoryMemory:
             ignored = False
             for line in content.splitlines():
                 # Git ignores trailing spaces, not leading ones
-                rule = line.rstrip()
+                rule = line.rstrip("\r").rstrip(" ")  # git trims trailing spaces only, not tabs
                 if not rule or rule.startswith("#"):
                     continue
                 negated = rule.startswith("!")

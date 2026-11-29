@@ -1712,3 +1712,14 @@ def test_an_oversized_new_command_does_not_evict_the_others(tmp_path, monkeypatc
     manager.save_all()
     patterns = json.loads((project / ".hai" / "context.json").read_text())["patterns"]
     assert patterns == ["make test", "make lint"]
+
+
+@pytest.mark.unit
+def test_a_rule_with_a_trailing_tab_does_not_count(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / ".gitignore").write_text("memory.key\t\n")
+    _memory_key()
+    assert "memory.key" in (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
