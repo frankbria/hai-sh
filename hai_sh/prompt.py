@@ -1408,7 +1408,11 @@ def collect_context(
     if include_history:
         try:
             from hai_sh.context import get_shell_history, format_shell_history
-            history_context = get_shell_history(length=history_length)
+            history_context = get_shell_history(
+                length=history_length,
+                summary_window=context_config.get("history_summary_window", 100),
+                summary_top=context_config.get("summary_top", 5),
+            )
             formatted_history = format_shell_history(history_context)
             if formatted_history:
                 context_parts["shell_history"] = formatted_history
