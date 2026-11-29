@@ -1314,10 +1314,10 @@ def _has_password_option(command: str) -> bool:
     return False
 
 
-_MAYBE_USER_FLAG = re.compile(r"-[A-Za-z]*u")
+_MAYBE_USER_FLAG = re.compile(r"-[A-Za-z]*[uU]|--proxy-user")
 
 # curl's short flags that take a value; one ends a flag cluster.
-_VALUE_FLAGS = frozenset("ACDEHKPQTUXYbcdemortwxyz")
+_VALUE_FLAGS = frozenset("ACDEHKPQTXYbcdemortwxyz")
 
 
 def _has_inline_basic_auth(command: str) -> bool:
@@ -1342,16 +1342,16 @@ def _has_inline_basic_auth(command: str) -> bool:
     http_client = bool(re.search(r"(?<![\w-])(?:curl|wget)(?![\w-])", command))
     for i, word in enumerate(words):
         value = ""
-        if word == "--user":
+        if word in ("--user", "--proxy-user"):
             value = words[i + 1] if i + 1 < len(words) else ""
-        elif word.startswith("--user="):
-            value = word[len("--user="):]
+        elif word.startswith(("--user=", "--proxy-user=")):
+            value = word.split("=", 1)[1]
         elif re.fullmatch(r"-[A-Za-z].*", word, re.DOTALL):
             # A short-flag cluster, read like curl does: flags without a
             # value (-s, -v, -k) may come first; a flag that takes a value
             # (-o out, -H hdr) takes the rest of the word.
             for j, flag in enumerate(word[1:], 1):
-                if flag == "u":
+                if flag in ("u", "U"):  # -U is curl's --proxy-user
                     rest = word[j + 1:]
                     value = rest or (words[i + 1] if i + 1 < len(words) else "")
                     break

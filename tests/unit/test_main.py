@@ -929,3 +929,24 @@ def test_main_reports_a_bad_context_setting():
                             with patch('sys.stdout', new_callable=io.StringIO):
                                 main()
     assert "context.history_length is not valid" in err.getvalue()
+
+
+@pytest.mark.unit
+def test_app_mode_works_with_a_config_that_has_warnings(tmp_path):
+    """load_config stores warnings under _warnings; the schema forbids extra keys (#92)."""
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("provider: ollama\nproviders:\n  openai:\n    model: gpt-4o-mini\n")
+    seen = {}
+
+    def fake_app(validated, query):
+        seen["provider"] = validated.provider
+        return 0
+
+    with patch('sys.argv', ['hai', '--app-mode', '--config', str(cfg), 'hello']):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.run_app_mode', side_effect=fake_app):
+                with patch('sys.stderr', new_callable=io.StringIO) as err:
+                    code = main()
+    assert code == 0, err.getvalue()
+    assert seen["provider"] == "ollama"
+    assert "api_key" in err.getvalue()  # the warning is still shown

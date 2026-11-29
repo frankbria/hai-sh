@@ -1730,3 +1730,158 @@ def test_a_negated_key_rule_in_the_home_gitignore_is_overridden(tmp_path, monkey
     lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
     assert lines[-1] != "!memory.key"
     assert lines.index("!memory.key") < len(lines) - 1 - lines[::-1].index("memory.key")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("negation", ["!*.key", "!memory.*", "!*", "!**/memory.key"])
+def test_a_wildcard_negation_in_the_home_gitignore_is_overridden(tmp_path, monkeypatch, negation):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / ".gitignore").write_text(f"memory.key\n{negation}\n")
+    _memory_key()
+    lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
+    assert lines.index(negation) < len(lines) - 1 - lines[::-1].index("memory.key")
+
+
+@pytest.mark.unit
+def test_a_directory_only_rule_does_not_cover_the_key_file(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / ".gitignore").write_text("memory.key/\n")
+    _memory_key()
+    assert "memory.key" in (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
+
+
+@pytest.mark.unit
+def test_tracking_check_ignores_an_alternate_index(tmp_path, monkeypatch):
+    import subprocess
+
+    from hai_sh.memory import DirectoryMemory as DM
+
+    repo = tmp_path / "repo"
+    (repo / ".hai").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / ".hai" / "context.json").write_text("{}")
+    subprocess.run(["git", "add", "-f", ".hai/context.json"], cwd=repo, check=True)
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "empty-index"))
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=other, check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    assert DM._tracked_by_git(repo, ".hai/context.json") is True
+
+
+@pytest.mark.unit
+def test_no_key_is_made_when_the_home_gitignore_cannot_protect_it(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / "elsewhere").write_text("")
+    (tmp_path / ".hai" / ".gitignore").symlink_to(tmp_path / "elsewhere")
+    assert _memory_key() is None
+    assert not (tmp_path / ".hai" / "memory.key").exists()
+
+
+@pytest.mark.unit
+def test_an_oversized_new_command_does_not_evict_the_others(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    project = tmp_path / "proj"
+    (project / ".git").mkdir(parents=True)
+    monkeypatch.chdir(project)
+    manager = MemoryManager({"memory": {"directory_max_size_kb": 1}})
+    manager.load_all()
+    for cmd in ("make test", "make lint"):
+        manager.update_memory("q", cmd, "", True)
+    manager.update_memory("q", "echo " + "x" * 990, "", True)
+    manager.save_all()
+    patterns = json.loads((project / ".hai" / "context.json").read_text())["patterns"]
+    assert patterns == ["make test", "make lint"]
+
+
+@pytest.mark.unit
+def test_a_rule_with_a_trailing_tab_does_not_count(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / ".gitignore").write_text("memory.key\t\n")
+    _memory_key()
+    assert "memory.key" in (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mysql -u root -p" + "Open" + "Sesame42 -e 'SELECT 1'",
+        "docker login -u me -p " + "open" + "sesame42 r.io",
+        "redis-cli -a " + "open" + "sesame42 ping",
+    ],
+)
+def test_commands_the_history_filter_rejects_are_not_stored(command):
+    memory = SessionMemory()
+    memory.add_interaction("explain this", command, "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_a_question_about_passwords_is_still_remembered():
+    memory = SessionMemory()
+    memory.add_interaction("how do I change my password", "passwd", "", True)
+    assert memory.interactions[0]["query"] == "how do I change my password"
+
+
+@pytest.mark.unit
+def test_a_request_holding_a_password_option_is_not_stored():
+    memory = SessionMemory()
+    memory.add_interaction("why does mysql -u root -p" + "Open" + "Sesame42 fail", "", "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_entries_saved_before_the_filter_are_hidden_when_shown():
+    memory = SessionMemory()
+    memory.interactions = [{
+        "query": "log in", "command": "docker login -u me -p " + "open" + "sesame42 r.io",
+        "result": "", "success": True, "timestamp": time.time(),
+    }]
+    assert "esame42" not in memory.format_for_context()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_a_command_quoted_inside_a_request_is_checked(quote):
+    memory = SessionMemory()
+    memory.add_interaction(
+        f"why does {quote}docker login -u me -p " + "open" + f"sesame42 r.io{quote} fail", "", "", True
+    )
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("assignment", ["MYSQL_PWD=Open" + "Sesame42", "API_TOKEN=open" + "sesame42",
+                                        "db_password=open" + "sesame42", "REDISCLI_AUTH=open" + "sesame42"])
+def test_secret_assignments_in_a_request_are_not_stored(assignment):
+    memory = SessionMemory()
+    memory.add_interaction(f"why does {assignment} mysql fail", "", "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_auth_variable_in_a_command_is_not_stored():
+    memory = SessionMemory()
+    memory.add_interaction("ping redis", "REDISCLI_AUTH=open" + "sesame42 redis-cli ping", "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_secret_assignment_check_is_linear():
+    memory = SessionMemory()
+    start = time.perf_counter()
+    memory.add_interaction("token" * 20_000, "", "", True)
+    assert time.perf_counter() - start < 0.5

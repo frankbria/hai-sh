@@ -16,6 +16,7 @@ import fnmatch
 import json
 import os
 import subprocess
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -50,20 +51,43 @@ def _stored_text(text: Optional[str], limit: int) -> str:
 
 
 def _stored_command(command: Optional[str]) -> str:
-    """A command as session memory keeps it: redacted, and not at all if it
-    passes user:password to -u/--user, which the redactor doesn't know."""
-    from hai_sh.context import _has_inline_basic_auth
+    """A command as session memory keeps it: redacted, and not at all if the
+    shell-history filter would reject it (-u user:pass, mysql -p..., --password,
+    keywords), since session memory reaches every prompt."""
+    from hai_sh.context import _is_sensitive_command
 
-    if command and _has_inline_basic_auth(command[:MAX_REDACTED_RESULT_CHARS]):
+    text = command[:MAX_REDACTED_RESULT_CHARS] if command else ""
+    if text and (_is_sensitive_command(text) or _SECRET_ASSIGNMENT.search(text)):
         return "(command with credentials not stored)"
     return _stored_text(command[:MAX_REDACTED_RESULT_CHARS] if command else "", MAX_STORED_COMMAND_CHARS)
 
 
-def _stored_query(query: Optional[str]) -> str:
-    """A request as session memory keeps it; not at all if it holds -u user:pass."""
-    from hai_sh.context import _has_inline_basic_auth
+# NAME=value where the name says it's a secret. Name parts are bounded so a
+# long word without '=' isn't rescanned from every position.
+_SECRET_ASSIGNMENT = re.compile(
+    r"\b\w{0,40}?(?:PWD|PASS|PASSWORD|TOKEN|SECRET|KEY|AUTH|CRED)\w{0,40}=\S", re.IGNORECASE
+)
 
-    if query and _has_inline_basic_auth(query[:MAX_REDACTED_RESULT_CHARS]):
+
+def _request_holds_password(query: str) -> bool:
+    """A request quoting a command with a password option. Unlike commands,
+    keywords alone don't count: "how do I change my password" is fine."""
+    from hai_sh.context import _has_inline_basic_auth, _has_password_option
+
+    # A command quoted inside the request is one shell word; check it with the
+    # quotes removed too
+    for text in (query, re.sub(r"""['"`]""", " ", query)):
+        if _has_inline_basic_auth(text) or _has_password_option(text):
+            return True
+    # NAME=value where the name says it's a secret (MYSQL_PWD=, API_TOKEN=)
+    if _SECRET_ASSIGNMENT.search(query):
+        return True
+    return bool(re.search(r"-p\S+", query) and "mysql" in query.lower())
+
+
+def _stored_query(query: Optional[str]) -> str:
+    """A request as session memory keeps it; not at all if it holds a password."""
+    if query and _request_holds_password(query[:MAX_REDACTED_RESULT_CHARS]):
         return "(request with credentials not stored)"
     return _stored_text(query[:MAX_REDACTED_RESULT_CHARS] if query else "", MAX_STORED_QUERY_CHARS)
 
@@ -123,10 +147,12 @@ def _read_key(path: Path) -> Optional[bytes]:
 
 
 # hai's private files in ~/.hai, for a dotfiles repository rooted at home
-_HAI_DIR_PRIVATE = ("memory.key", "sessions/", ".sessions.lock", "preferences.json", ".last_cleanup", "cache/")
+_HAI_DIR_PRIVATE = (
+    "memory.key", ".tmp-key-*", "sessions/", ".sessions.lock", "preferences.json", ".last_cleanup", "cache/",
+)
 
 
-def _ignore_private_files(hai_dir: Path) -> None:
+def _ignore_private_files(hai_dir: Path) -> bool:
     """Create ~/.hai/.gitignore for hai's private files, unless there is one:
     with home in a dotfiles repository, `git add -A` mustn't pick up the key
     or the command history (config.yaml stays trackable)."""
@@ -134,29 +160,40 @@ def _ignore_private_files(hai_dir: Path) -> None:
     try:
         fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
     except FileExistsError:
-        # The user's own: add whichever of hai's rules it lacks
+        # The user's own: add whichever of hai's rules it lacks. Git ignores
+        # a symlinked .gitignore, so then the key can't be protected.
         if gitignore.is_symlink() or not gitignore.is_file():
-            return
+            return False
         try:
             content = gitignore.read_text(encoding="utf-8", errors="replace")
             # Last rule wins, as in git: "memory.key" then "!memory.key" means
             # it isn't ignored, so it's added again after the negation
             ignored: dict[str, bool] = {}
             for line in content.splitlines():
-                rule = line.rstrip()
-                if rule.lstrip("!") in _HAI_DIR_PRIVATE:
-                    ignored[rule.lstrip("!")] = not rule.startswith("!")
+                rule = line.rstrip("\r").rstrip(" ")  # git trims trailing spaces only, not tabs
+                if not rule or rule.startswith("#"):
+                    continue
+                pattern = rule.lstrip("!").lstrip("/")
+                if pattern.startswith("**/"):
+                    pattern = pattern[3:]
+                for private in _HAI_DIR_PRIVATE:
+                    # "name/" matches only a directory, never a file
+                    if pattern.endswith("/") and not private.endswith("/"):
+                        continue
+                    if fnmatch.fnmatchcase(private.rstrip("/"), pattern.rstrip("/")):
+                        ignored[private] = not rule.startswith("!")
             missing = [rule for rule in _HAI_DIR_PRIVATE if not ignored.get(rule)]
             if missing:
                 with open(gitignore, "a") as f:
                     f.write(("\n" if content and not content.endswith("\n") else "") + "\n".join(missing) + "\n")
         except OSError:
-            pass
-        return
+            return False
+        return True
     except OSError:
-        return
+        return False
     with os.fdopen(fd, "w") as f:
         f.write("# hai's private files\n" + "\n".join(_HAI_DIR_PRIVATE) + "\n")
+    return True
 
 
 def _memory_key() -> Optional[bytes]:
@@ -170,7 +207,8 @@ def _memory_key() -> Optional[bytes]:
         return key  # an empty or damaged key file isn't used
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _ignore_private_files(path.parent)
+        if not _ignore_private_files(path.parent):
+            return None  # no key it can't keep out of a dotfiles repository
         # Write the key in full under a temporary name, then link it into
         # place: another hai never sees a partly written key.
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-key-")
@@ -464,8 +502,10 @@ class SessionMemory:
 
         # Show last few interactions
         for interaction in self.interactions[-5:]:
-            query = interaction.get("query", "")
-            command = interaction.get("command", "")
+            # Checked again here: entries saved before a filter existed, or by
+            # an older hai, mustn't reach the prompt either
+            query = _stored_query(interaction.get("query", ""))
+            command = _stored_command(interaction.get("command", ""))
             if len(query) > 80:
                 query = query[:77] + "..."
             # Truncate long commands
@@ -567,9 +607,13 @@ class DirectoryMemory:
     def _tracked_by_git(directory: Path, relative: str) -> bool:
         """True if git tracks the path (in the index, even if deleted)."""
         try:
+            # The project's own repository and normal index, whatever the
+            # GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE overrides say
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
             result = subprocess.run(
                 ["git", "ls-files", "--error-unmatch", "--", relative],
-                cwd=directory, capture_output=True, timeout=5,
+                cwd=directory, capture_output=True, timeout=5, env=env,
             )
         except FileNotFoundError:
             # No git to ask: outside a repository nothing tracks it; inside
@@ -642,13 +686,23 @@ class DirectoryMemory:
             size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
             if size <= self.max_size_bytes or not self.patterns:
                 break
-            self.patterns = self.patterns[1:]  # oldest first
+            if len(self.patterns) > 1 and self._too_big_alone(self.patterns[-1], key, directory):
+                self.patterns = self.patterns[:-1]  # the newest can't fit anyway
+            else:
+                self.patterns = self.patterns[1:]  # oldest first
 
         try:
             _write_private_json(hai_dir / "context.json", data)
         except (OSError, ValueError):
             # Can't write (or a name that isn't valid text): ignore
             pass
+
+    def _too_big_alone(self, pattern: str, key: bytes, directory: Path) -> bool:
+        """Whether a file holding only this one pattern would exceed the cap."""
+        data = {"project_name": self.project_name, "patterns": [pattern],
+                "preferences": self.preferences, "last_updated": self.last_updated}
+        data["signature"] = _signature(key, dict(data), directory)
+        return len(json.dumps(data, ensure_ascii=False).encode("utf-8")) > self.max_size_bytes
 
     @staticmethod
     def _ensure_gitignored(gitignore: Path) -> bool:
@@ -671,7 +725,7 @@ class DirectoryMemory:
             ignored = False
             for line in content.splitlines():
                 # Git ignores trailing spaces, not leading ones
-                rule = line.rstrip()
+                rule = line.rstrip("\r").rstrip(" ")  # git trims trailing spaces only, not tabs
                 if not rule or rule.startswith("#"):
                     continue
                 negated = rule.startswith("!")

@@ -11,6 +11,8 @@ raising, so detection can never be the reason a command fails.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import math
 import os
@@ -540,7 +542,17 @@ class PullProgress:
 
     @property
     def fraction(self) -> Optional[float]:
-        return (self.completed / self.total) if self.total else None
+        """completed/total in 0..1; None when unknown or malformed (Ollama
+        can send non-finite, negative or huge counts)."""
+        try:
+            if not self.total or self.total <= 0 or self.completed < 0:
+                return None
+            frac = self.completed / self.total
+        except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+            return None
+        if not math.isfinite(frac):
+            return None
+        return min(frac, 1.0)
 
 
 class PullError(RuntimeError):
@@ -630,7 +642,39 @@ def _error_text(response: Any) -> str:
 # --------------------------------------------------------------------------
 
 
+@contextlib.contextmanager
+def config_lock(config_path: Path):
+    """
+    Exclusive advisory lock for changing ``config_path``: one hai process
+    (hai-model, the missing-model flow, the setup wizard) at a time does its
+    read-modify-write, backup and rollback. The lock is taken on the
+    config's directory (flock; Linux and macOS), so no file is left behind.
+    """
+    config_path = Path(config_path)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    # The directory of the real file, so a dotfiles symlink and its target
+    # share one lock
+    real_dir = Path(os.path.realpath(str(config_path))).parent
+    fd = os.open(str(real_dir), os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
 def set_config_model(
+    config_path: Path, name: str, expected_text: Optional[str] = None
+) -> Tuple[Optional[str], str]:
+    """
+    Set ``providers.ollama.model`` in ``config_path``, preserving the file,
+    under config_lock (see _set_config_model_locked).
+    """
+    with config_lock(config_path):
+        return _set_config_model_locked(config_path, name, expected_text)
+
+
+def _set_config_model_locked(
     config_path: Path, name: str, expected_text: Optional[str] = None
 ) -> Tuple[Optional[str], str]:
     """

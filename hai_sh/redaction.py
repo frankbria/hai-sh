@@ -148,6 +148,17 @@ def redact_sensitive_output(output: str) -> str:
         redacted
     )
 
+    # Pattern 18: other Authorization header credentials (Basic is just
+    # base64 of user:password)
+    redacted = re.sub(
+        # (everything after the scheme up to the end of the line: Digest has
+        # several fields)
+        r'(Authorization:\s*(?:Basic|Digest|Token)\s+)[^\n\'"]*(?:"[^"\n]*"[^\n\'"]*)*',
+        r'\1***AUTH_REDACTED***',
+        redacted,
+        flags=re.IGNORECASE
+    )
+
     # Pattern 16: HTTP bearer tokens (Authorization: Bearer <token>)
     redacted = re.sub(
         r'(\bBearer\s+)[A-Za-z0-9._~+/=-]+',
