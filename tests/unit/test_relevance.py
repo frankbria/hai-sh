@@ -155,3 +155,10 @@ def test_huge_pasted_value_in_the_request_is_fast():
     select_relevant_parts(PARTS, query, threshold=0.3)
     _calculate_relevance(PARTS["env"], query)
     assert time.perf_counter() - start < 0.5
+
+
+@pytest.mark.unit
+def test_learned_preferences_stay_for_a_task_request():
+    parts = dict(PARTS, memory_prefs="Frequently used commands:\n  - eza -la")
+    selected, _ = select_relevant_parts(parts, "list files", threshold=0.3)
+    assert "memory_prefs" in selected

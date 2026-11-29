@@ -1113,10 +1113,10 @@ _INTENT_FOR_PART = {
 }
 
 # Kept whatever the request says
-_ALWAYS_KEPT = frozenset({"cwd", "memory_session"})
+_ALWAYS_KEPT = frozenset({"cwd", "memory_session", "memory_prefs"})
 
 # Saved memory that an unsure request gets only when it shares words with it
-_ONLY_WHEN_RELEVANT = frozenset({"memory_dir", "memory_prefs"})
+_ONLY_WHEN_RELEVANT = frozenset({"memory_dir"})
 
 # A file pattern or extension in the request (*.py, .log) means files.
 _FILE_PATTERN = re.compile(r"(?:^|\s)(?:\*|\w*)\.[A-Za-z0-9]{1,5}\b")

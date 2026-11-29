@@ -1005,12 +1005,16 @@ class PersistentPreferences:
         Returns:
             list: Most frequent commands
         """
-        sorted_patterns = sorted(
-            self.command_patterns.items(),
-            key=lambda x: x[1],
-            reverse=True,
-        )
-        return [cmd for cmd, _ in sorted_patterns[:limit]]
+        from hai_sh.context import _is_sensitive_command
+
+        # Entries an older hai saved haven't been through today's filter;
+        # a faded-out (zero) score isn't a habit
+        usable = [
+            (cmd, score) for cmd, score in self.command_patterns.items()
+            if score > 0 and not _is_sensitive_command(cmd) and not _SECRET_ASSIGNMENT.search(cmd)
+        ]
+        usable.sort(key=lambda x: x[1], reverse=True)
+        return [cmd for cmd, _ in usable[:limit]]
 
     def learn_style(self, key: str, value: Any) -> None:
         """

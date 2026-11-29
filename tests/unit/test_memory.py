@@ -2046,3 +2046,19 @@ def test_session_only_saves_run_the_due_cleanup(tmp_path, monkeypatch):
     monkeypatch.setattr(manager, "cleanup_old_memory", lambda: calls.append(1))
     _remember_in_session(manager, "q", "ls")
     assert calls == [1]
+
+
+@pytest.mark.unit
+def test_preferences_saved_by_an_older_hai_are_filtered_when_shown():
+    prefs = PersistentPreferences()
+    prefs.command_patterns = {"curl -u alice:" + "old" + "pass42 https://x": 9, "ls -la": 3}
+    assert "pass42" not in prefs.format_for_context()
+    assert prefs.get_frequent_patterns(2) == ["ls -la"]
+
+
+@pytest.mark.unit
+def test_zero_scores_are_not_frequent():
+    prefs = PersistentPreferences(learning_rate=1.0)
+    for cmd in ("ls", "pwd", "eza"):
+        prefs.record_command(cmd)
+    assert prefs.get_frequent_patterns(3) == ["eza"]
