@@ -1694,3 +1694,21 @@ def test_no_key_is_made_when_the_home_gitignore_cannot_protect_it(tmp_path, monk
     (tmp_path / ".hai" / ".gitignore").symlink_to(tmp_path / "elsewhere")
     assert _memory_key() is None
     assert not (tmp_path / ".hai" / "memory.key").exists()
+
+
+@pytest.mark.unit
+def test_an_oversized_new_command_does_not_evict_the_others(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    project = tmp_path / "proj"
+    (project / ".git").mkdir(parents=True)
+    monkeypatch.chdir(project)
+    manager = MemoryManager({"memory": {"directory_max_size_kb": 1}})
+    manager.load_all()
+    for cmd in ("make test", "make lint"):
+        manager.update_memory("q", cmd, "", True)
+    manager.update_memory("q", "echo " + "x" * 990, "", True)
+    manager.save_all()
+    patterns = json.loads((project / ".hai" / "context.json").read_text())["patterns"]
+    assert patterns == ["make test", "make lint"]

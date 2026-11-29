@@ -635,13 +635,23 @@ class DirectoryMemory:
             size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
             if size <= self.max_size_bytes or not self.patterns:
                 break
-            self.patterns = self.patterns[1:]  # oldest first
+            if len(self.patterns) > 1 and self._too_big_alone(self.patterns[-1], key, directory):
+                self.patterns = self.patterns[:-1]  # the newest can't fit anyway
+            else:
+                self.patterns = self.patterns[1:]  # oldest first
 
         try:
             _write_private_json(hai_dir / "context.json", data)
         except (OSError, ValueError):
             # Can't write (or a name that isn't valid text): ignore
             pass
+
+    def _too_big_alone(self, pattern: str, key: bytes, directory: Path) -> bool:
+        """Whether a file holding only this one pattern would exceed the cap."""
+        data = {"project_name": self.project_name, "patterns": [pattern],
+                "preferences": self.preferences, "last_updated": self.last_updated}
+        data["signature"] = _signature(key, dict(data), directory)
+        return len(json.dumps(data, ensure_ascii=False).encode("utf-8")) > self.max_size_bytes
 
     @staticmethod
     def _ensure_gitignored(gitignore: Path) -> bool:
