@@ -1793,3 +1793,38 @@ def test_secret_assignment_check_is_linear():
     start = time.perf_counter()
     memory.add_interaction("token" * 20_000, "", "", True)
     assert time.perf_counter() - start < 0.5
+
+
+@pytest.mark.unit
+def test_escaped_negations_are_understood(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    (home / ".hai").mkdir()
+    (home / ".hai" / ".gitignore").write_text("memory.key\n!memory\\.key\n")
+    _memory_key()
+    lines = (home / ".hai" / ".gitignore").read_text().splitlines()
+    assert lines[-1] != "!memory\\.key" and "memory.key" in lines[2:]
+
+    project = tmp_path / "proj"
+    (project / ".git").mkdir(parents=True)
+    (project / ".hai").mkdir()
+    (project / ".hai" / ".gitignore").write_text("*\n!context\\.json\n")
+    monkeypatch.chdir(project)
+    manager = MemoryManager()
+    manager.load_all()
+    manager.update_memory("q", "make test", "", True)
+    manager.save_all()
+    assert (project / ".hai" / ".gitignore").read_text().endswith("context.json\n")
+
+
+@pytest.mark.unit
+def test_a_fifo_key_file_is_not_read(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    os.mkfifo(tmp_path / ".hai" / "memory.key")
+    assert _memory_key() is None

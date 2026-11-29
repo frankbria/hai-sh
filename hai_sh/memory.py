@@ -135,8 +135,15 @@ DEFAULT_DIRECTORY_MAX_SIZE_KB = 100
 DIRECTORY_MAX_SIZE_KB_LIMIT = 10240  # the schema's maximum
 
 
+def _git_glob(pattern: str) -> str:
+    """A .gitignore pattern as an fnmatch pattern: git's `\\x` escape is `[x]`."""
+    return re.sub(r"\\(.)", lambda m: "[" + m.group(1) + "]" if m.group(1) not in "]^!" else "\\" + m.group(1), pattern)
+
+
 def _read_key(path: Path) -> Optional[bytes]:
     try:
+        if not path.is_file():  # a FIFO would block
+            return None
         key = bytes.fromhex(path.read_text().strip())
     except (OSError, ValueError):
         return None
@@ -177,7 +184,7 @@ def _ignore_private_files(hai_dir: Path) -> bool:
                     # "name/" matches only a directory, never a file
                     if pattern.endswith("/") and not private.endswith("/"):
                         continue
-                    if fnmatch.fnmatchcase(private.rstrip("/"), pattern.rstrip("/")):
+                    if fnmatch.fnmatchcase(private.rstrip("/"), _git_glob(pattern.rstrip("/"))):
                         ignored[private] = not rule.startswith("!")
             missing = [rule for rule in _HAI_DIR_PRIVATE if not ignored.get(rule)]
             if missing:
@@ -713,10 +720,10 @@ class DirectoryMemory:
                     # A rule with a path: hai doesn't evaluate it. A negation
                     # may un-ignore the file, so assume it does; a positive
                     # rule isn't relied on.
-                    if negated and fnmatch.fnmatchcase("context.json", pattern.rsplit("/", 1)[-1]):
+                    if negated and fnmatch.fnmatchcase("context.json", _git_glob(pattern.rsplit("/", 1)[-1])):
                         ignored = False
                     continue
-                if fnmatch.fnmatchcase("context.json", pattern):
+                if fnmatch.fnmatchcase("context.json", _git_glob(pattern)):
                     ignored = not negated
             if not ignored:
                 with open(gitignore, "a") as f:
