@@ -1438,7 +1438,7 @@ A value of the wrong type or out of range in `context` or `memory` is
 reported when hai starts, and hai uses that setting's default instead:
 
 ```
-Config: context.history_length = 1000 is not valid (Input should be less than or equal to 100); using 10.
+Config: context.history_length is not valid (Input should be less than or equal to 100); using 10.
 ```
 
 An unknown key there (often a typo) is reported as having no effect.

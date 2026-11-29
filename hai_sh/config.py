@@ -366,10 +366,12 @@ def check_context_and_memory(config: dict) -> list[str]:
     for section, model in (("context", ContextConfig), ("memory", MemoryConfig)):
         values = config.get(section)
         if values is None:
+            # `memory:` with nothing under it: the defaults
+            config[section] = model().model_dump()
             continue
         if not isinstance(values, dict):
-            warnings.append(f"Config: '{section}' should be a mapping of settings; ignoring it.")
-            config[section] = {}
+            warnings.append(f"Config: '{section}' should be a mapping of settings; using the defaults.")
+            config[section] = model().model_dump()
             continue
         known = set(model.model_fields)
         for key in values:
@@ -377,13 +379,14 @@ def check_context_and_memory(config: dict) -> list[str]:
                 warnings.append(f"Config: unknown setting {section}.{key} (no effect).")
         for key in sorted(known & set(values)):
             try:
-                model(**{key: values[key]})
+                # Keep the converted value ("0.3" -> 0.3), as the schema would
+                values[key] = getattr(model(**{key: values[key]}), key)
             except ValidationError as e:
                 default = model.model_fields[key].get_default(call_default_factory=True)
                 reason = e.errors()[0].get("msg", "invalid value")
+                # The value isn't shown: ${VAR} expansion may have put a secret in it
                 warnings.append(
-                    f"Config: {section}.{key} = {values[key]!r} is not valid ({reason}); "
-                    f"using {default!r}."
+                    f"Config: {section}.{key} is not valid ({reason}); using {default!r}."
                 )
                 values[key] = default
     return warnings

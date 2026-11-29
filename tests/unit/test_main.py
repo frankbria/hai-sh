@@ -928,4 +928,4 @@ def test_main_reports_a_bad_context_setting():
                         with patch('sys.stderr', new_callable=io.StringIO) as err:
                             with patch('sys.stdout', new_callable=io.StringIO):
                                 main()
-    assert "context.history_length = 1000 is not valid" in err.getvalue()
+    assert "context.history_length is not valid" in err.getvalue()
