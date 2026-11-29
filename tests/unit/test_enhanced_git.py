@@ -745,3 +745,35 @@ def test_recent_commits_come_from_the_commit_status_saw(sample_git_repo, monkeyp
 
     assert context["commit_hash"] == first
     assert context["recent_commits"][0]["message"] != "late commit"
+
+
+@pytest.mark.unit
+def test_bare_repository_with_commits_and_upstream(tmp_path, sample_git_repo):
+    upstream = tmp_path / "upstream.git"
+    _git(tmp_path, "clone", "--bare", str(sample_git_repo), str(upstream))
+    bare = tmp_path / "mirror.git"
+    _git(tmp_path, "clone", "--bare", str(upstream), str(bare))
+    branch = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=bare, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    _git(bare, "remote", "add", "up", str(upstream))
+    _git(bare, "fetch", "up")
+    _git(bare, "branch", "--set-upstream-to", f"up/{branch}", branch)
+
+    context = get_git_context_enhanced(str(bare))
+
+    assert context["is_git_repo"] is True
+    assert context["recent_commits"] and context["recent_commits"][0]["hash"] == context["commit_hash"]
+    assert context["remote_branch"] == f"up/{branch}"
+    assert (context["ahead_count"], context["behind_count"]) == (0, 0)
+
+
+@pytest.mark.unit
+def test_commit_hash_respects_core_abbrev_without_recent_commits(sample_git_repo):
+    _git(sample_git_repo, "config", "core.abbrev", "12")
+
+    context = get_git_context_enhanced(str(sample_git_repo), max_commits=0)
+
+    assert len(context["commit_hash"]) == 12
+    assert context["recent_commits"] == []

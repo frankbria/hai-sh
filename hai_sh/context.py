@@ -1398,6 +1398,28 @@ def _parse_status_v2(output: str) -> dict[str, Any]:
     return info
 
 
+def _get_upstream_counts(directory: str) -> tuple[int, int, Optional[str]]:
+    """
+    Ahead/behind counts against the upstream, for when `git status` can't
+    run (a bare repository has no work tree but may still track a branch).
+
+    Returns:
+        tuple: (ahead_count, behind_count, remote_branch or None)
+    """
+    remote = _run_git_bytes(
+        directory, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"
+    )
+    if not remote or not remote.strip():
+        return 0, 0, None
+    remote_branch = remote.strip()
+    counts = _run_git_bytes(directory, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+    try:
+        ahead, behind = (int(n) for n in (counts or "").split())
+    except ValueError:
+        return 0, 0, remote_branch
+    return ahead, behind, remote_branch
+
+
 def _get_stashes(directory: str) -> list[dict[str, str]]:
     """
     Get every stash with its description, newest first.
@@ -1526,6 +1548,10 @@ def get_git_context_enhanced(
             # where status fails but branch and commit still exist.
             basic = get_git_context(directory)
             context.update(basic)
+            if basic.get("is_git_repo") and basic.get("commit_hash"):
+                context["recent_commits"] = _get_recent_commits(directory, max_commits)
+                ahead, behind, remote = _get_upstream_counts(directory)
+                context.update(ahead_count=ahead, behind_count=behind, remote_branch=remote)
             return context
 
         info = _parse_status_v2(status)
@@ -1553,7 +1579,8 @@ def get_git_context_enhanced(
             if context["recent_commits"]:
                 context["commit_hash"] = context["recent_commits"][0]["hash"]
             else:
-                context["commit_hash"] = info["oid"][:7]
+                short = _run_git_bytes(directory, "rev-parse", "--short", info["oid"])
+                context["commit_hash"] = short.strip() if short else info["oid"][:7]
     except OSError as e:
         context["error"] = f"Error running git command: {e}"
 
