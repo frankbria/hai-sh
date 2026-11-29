@@ -864,7 +864,10 @@ def _remember_in_session(memory_manager, query: str, command: str) -> None:
     """Record a request that wasn't run in session memory; never fails hai."""
     try:
         memory_manager.record_session_only(query, command)
-        memory_manager.save_all()
+        # Only the session changed; saving the other tiers would write back
+        # what they held when this run started, over newer saves.
+        if memory_manager.enabled and memory_manager.session_enabled:
+            memory_manager.session.save()
     except Exception as e:  # memory is a convenience; the answer was given
         _logger.debug("Could not save session memory: %s", e)
 

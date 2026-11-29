@@ -27,6 +27,7 @@ MAX_STORED_RESULT_CHARS = 500
 
 DEFAULT_SESSION_INTERACTIONS = 10
 DEFAULT_SESSION_TIMEOUT_MINUTES = 60
+SESSION_FILE_MAX_AGE_SECONDS = 24 * 3600
 
 
 def _process_start_time(pid: int) -> Optional[str]:
@@ -150,19 +151,7 @@ class SessionMemory:
         Load this terminal session's interactions, if it has any that are
         newer than the timeout.
         """
-        path = self._session_file()
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return
-        if not isinstance(data, dict):
-            return
-        last_used = data.get("last_used")
-        if not isinstance(last_used, (int, float)) or time.time() - last_used > self.timeout_minutes * 60:
-            return
-        interactions = data.get("interactions")
-        if isinstance(interactions, list):
-            self.interactions = [i for i in interactions if isinstance(i, dict)][-self.max_interactions:]
+        self.interactions = self._read_interactions(self._session_file())[-self.max_interactions:]
 
     def save(self) -> None:
         """
@@ -170,9 +159,17 @@ class SessionMemory:
         other terminals' session files that are past the timeout.
         """
         sessions = self.sessions_dir()
+        path = self._session_file()
+        # Another hai run in this terminal may have saved since this one
+        # loaded; keep its interactions too.
+        merged = {self._key(i): i for i in self._read_interactions(path)}
+        merged.update({self._key(i): i for i in self.interactions})
+        self.interactions = sorted(merged.values(), key=lambda i: i.get("timestamp", 0))[
+            -self.max_interactions:
+        ]
         try:
             _write_private_json(
-                self._session_file(),
+                path,
                 {"last_used": time.time(), "interactions": self.interactions},
             )
             os.chmod(sessions, 0o700)
@@ -180,8 +177,28 @@ class SessionMemory:
             return
         self._remove_expired(sessions)
 
+    @staticmethod
+    def _key(interaction: dict[str, Any]) -> tuple:
+        return (interaction.get("timestamp"), interaction.get("query"), interaction.get("command"))
+
+    def _read_interactions(self, path: Path) -> list[dict[str, Any]]:
+        """Unexpired interactions saved in a session file; [] if none or unreadable."""
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return []
+        if not isinstance(data, dict):
+            return []
+        last_used = data.get("last_used")
+        if not isinstance(last_used, (int, float)) or time.time() - last_used > self.timeout_minutes * 60:
+            return []
+        interactions = data.get("interactions")
+        return [i for i in interactions if isinstance(i, dict)] if isinstance(interactions, list) else []
+
     def _remove_expired(self, sessions: Path) -> None:
-        cutoff = time.time() - self.timeout_minutes * 60
+        # Other terminals may use a longer timeout than this one, so their
+        # files are only removed once a day old (or past ours, if longer).
+        cutoff = time.time() - max(self.timeout_minutes * 60, SESSION_FILE_MAX_AGE_SECONDS)
         try:
             entries = list(os.scandir(sessions))
         except OSError:
@@ -723,28 +740,35 @@ class MemoryManager:
         self.enabled = memory_config.get("enabled", True)
         self.session_enabled = memory_config.get("session_enabled", True)
 
-        def setting(name: str, old_name: str, default: int) -> int:
-            # The schema's names, then the names this class used to read
-            value = memory_config.get(name, memory_config.get(old_name, default))
-            return value if isinstance(value, int) and value > 0 else default
+        def setting(name: str, old_name: Optional[str], default: int, low: int, high: int) -> int:
+            # A name this class used to read can only come from the user's
+            # file (the defaults merged into the config use the schema's
+            # names), so it wins. Values are kept in the schema's range:
+            # the CLI loads the config without validating it.
+            value = memory_config.get(old_name) if old_name else None
+            if value is None:
+                value = memory_config.get(name, default)
+            if not isinstance(value, int) or isinstance(value, bool):
+                return default
+            return min(max(value, low), high)
 
         # Initialize memory tiers
         self.session = SessionMemory(
             max_interactions=setting(
-                "session_max_interactions", "session_size", DEFAULT_SESSION_INTERACTIONS
+                "session_max_interactions", "session_size", DEFAULT_SESSION_INTERACTIONS, 1, 100
             ),
             timeout_minutes=setting(
-                "session_timeout_minutes", "session_timeout_minutes", DEFAULT_SESSION_TIMEOUT_MINUTES
+                "session_timeout_minutes", None, DEFAULT_SESSION_TIMEOUT_MINUTES, 1, 10080
             ),
         )
         self.directory = DirectoryMemory(
-            max_patterns=setting("directory_max_patterns", "directory_pattern_limit", 100),
+            max_patterns=setting("directory_max_patterns", "directory_pattern_limit", 100, 10, 500),
             max_size_kb=setting(
-                "directory_max_size_kb", "directory_max_size_kb", DEFAULT_DIRECTORY_MAX_SIZE_KB
+                "directory_max_size_kb", None, DEFAULT_DIRECTORY_MAX_SIZE_KB, 1, 10240
             ),
         )
         self.preferences = PersistentPreferences(
-            max_patterns=setting("persistent_max_patterns", "preferences_pattern_limit", 500)
+            max_patterns=setting("persistent_max_patterns", "preferences_pattern_limit", 500, 50, 2000)
         )
 
         # Working directory for directory memory

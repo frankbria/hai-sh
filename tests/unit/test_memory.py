@@ -678,7 +678,7 @@ class TestSessionPerTerminal:
         old.save_all()
         sessions = tmp_path / ".hai" / "sessions"
         stale = next(sessions.iterdir())
-        os.utime(stale, (time.time() - 3 * 3600, time.time() - 3 * 3600))
+        os.utime(stale, (time.time() - 25 * 3600, time.time() - 25 * 3600))
 
         current = self._manager(tmp_path, monkeypatch, sid=2)
         current.update_memory("q", "pwd", "", True)
@@ -934,3 +934,79 @@ class TestDirectoryMemoryFile:
         assert secret not in (project / ".hai" / "context.json").read_text()
         key = tmp_path / "home" / ".hai" / "memory.key"
         assert key.stat().st_mode & 0o077 == 0
+class TestSessionReviewFixes:
+    """Review of #105."""
+
+    def _manager(self, tmp_path, monkeypatch, sid=4242, **memory):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("hai_sh.memory.os.getsid", lambda pid: sid)
+        monkeypatch.setattr("hai_sh.memory._process_start_time", lambda pid: "1")
+        manager = MemoryManager({"memory": memory} if memory else None)
+        manager.load_all()
+        return manager
+
+    @pytest.mark.unit
+    def test_bearer_tokens_are_not_stored(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch)
+        token = "abcDEF123456" * 3
+        manager.record_session_only("call api", "curl -H 'Authorization: Bearer " + token + "' https://x")
+        manager.session.save()
+        (session_file,) = (tmp_path / ".hai" / "sessions").iterdir()
+        assert token not in session_file.read_text()
+
+    @pytest.mark.unit
+    def test_two_runs_in_one_terminal_both_keep_their_interaction(self, tmp_path, monkeypatch):
+        a = self._manager(tmp_path, monkeypatch)
+        b = self._manager(tmp_path, monkeypatch)  # loaded before a saved
+        a.record_session_only("first", "ls")
+        a.session.save()
+        b.record_session_only("second", "pwd")
+        b.session.save()
+
+        merged = self._manager(tmp_path, monkeypatch)
+        assert [i["query"] for i in merged.session.interactions] == ["first", "second"]
+
+    @pytest.mark.unit
+    def test_a_short_timeout_elsewhere_does_not_delete_this_terminal(self, tmp_path, monkeypatch):
+        a = self._manager(tmp_path, monkeypatch, sid=1)
+        a.record_session_only("q", "ls")
+        a.session.save()
+        (a_file,) = (tmp_path / ".hai" / "sessions").iterdir()
+        os.utime(a_file, (time.time() - 120, time.time() - 120))
+
+        b = self._manager(tmp_path, monkeypatch, sid=2, session_timeout_minutes=1)
+        b.record_session_only("q", "pwd")
+        b.session.save()
+
+        assert a_file.exists()
+
+    @pytest.mark.unit
+    def test_recording_a_suggestion_saves_only_the_session(self, tmp_path, monkeypatch):
+        from hai_sh.__main__ import _remember_in_session
+
+        manager = self._manager(tmp_path, monkeypatch)
+        monkeypatch.setattr(manager.preferences, "save", lambda: pytest.fail("preferences saved"))
+        monkeypatch.setattr(manager.directory, "save", lambda d: pytest.fail("directory saved"))
+        _remember_in_session(manager, "find big files", "du -sh *")
+        assert (tmp_path / ".hai" / "sessions").exists()
+
+    @pytest.mark.unit
+    def test_legacy_key_wins_over_the_merged_default(self, tmp_path, monkeypatch):
+        # load_config merges DEFAULT_CONFIG, so the new key is always present.
+        manager = self._manager(tmp_path, monkeypatch, session_size=4, session_max_interactions=10)
+        assert manager.session.max_interactions == 4
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "key, value, attr, expected",
+        [
+            ("session_max_interactions", 1_000_000, ("session", "max_interactions"), 100),
+            ("session_timeout_minutes", 10**9, ("session", "timeout_minutes"), 10080),
+            ("directory_max_patterns", 5, ("directory", "max_patterns"), 10),
+            ("persistent_max_patterns", 10**7, ("preferences", "max_patterns"), 2000),
+        ],
+    )
+    def test_limits_are_kept_in_the_schema_ranges(self, tmp_path, monkeypatch, key, value, attr, expected):
+        manager = self._manager(tmp_path, monkeypatch, **{key: value})
+        assert getattr(getattr(manager, attr[0]), attr[1]) == expected

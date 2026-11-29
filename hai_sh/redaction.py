@@ -142,6 +142,14 @@ def redact_sensitive_output(output: str) -> str:
         redacted
     )
 
+    # Pattern 16: HTTP bearer tokens (Authorization: Bearer <token>)
+    redacted = re.sub(
+        r'(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}',
+        r'\1***BEARER_TOKEN_REDACTED***',
+        redacted,
+        flags=re.IGNORECASE
+    )
+
     # Pattern 15: Generic URLs with credentials
     redacted = re.sub(
         r'https?://([^:@\s]+):([^:@\s]+)@',
