@@ -91,6 +91,13 @@ Not yet published to PyPI.
   written by earlier versions is unsigned, so it's ignored once and then
   rebuilt.
 
+- **Learned preferences reach the prompt** (#45): the commands you run most
+  (top three, "Frequently used commands") are now part of the context, so
+  suggestions follow your habits. Before, they were recorded but never used.
+  `memory.preferences_learning_rate` (default 0.1) weights recent use over
+  old, `context.include_preferences` and `memory.persistent_enabled` turn
+  showing and learning off, and commands with secrets aren't learned.
+
 - **Memory cleans up after itself** (#46): session files of any terminal
   older than `memory.session_retention_hours` (default 24) are removed, and
   once every `memory.cleanup_interval_hours` hai keeps its memory files in
