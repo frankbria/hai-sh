@@ -115,3 +115,48 @@ def test_collect_context_includes_aliases_and_session_vars(monkeypatch, tmp_path
     config["context"]["include_aliases"] = False
     env_text = collect_context(config=config, query="what does gst do")["env"]["formatted"]
     assert "gst=" not in env_text
+
+
+@pytest.mark.unit
+def test_the_raw_alias_payload_is_never_a_session_variable(monkeypatch):
+    monkeypatch.setenv("HAI_SHELL_ALIASES", "alias x='y'")
+    monkeypatch.setenv("HAI_APP_MODE", "0")
+    found = get_session_env_vars(include=["HAI_*"])
+    assert "HAI_SHELL_ALIASES" not in found
+    assert found == {"HAI_APP_MODE": "0"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "value",
+    [
+        "docker login -u deploy -p " + "open" + "sesame42 registry.example.com",
+        "podman login --password=" + "open" + "sesame42 quay.io",
+        "somecli --password " + "open" + "sesame42",
+    ],
+)
+def test_login_passwords_in_aliases_are_left_out(value):
+    from hai_sh.context import _is_sensitive_command
+
+    assert _is_sensitive_command(value)
+    assert get_shell_aliases(f"alias dl='{value}'\n") == {}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", ["mkdir -p build", "ssh -p 2222 host", "cp -p a b"])
+def test_other_dash_p_flags_are_fine(value):
+    from hai_sh.context import _is_sensitive_command
+
+    assert not _is_sensitive_command(value)
+
+
+@pytest.mark.unit
+def test_multi_line_alias_value_is_kept():
+    raw = "alias two='echo one\necho two'\nalias ll='ls -l'\n"
+    assert get_shell_aliases(raw) == {"two": "echo one\necho two", "ll": "ls -l"}
+
+
+@pytest.mark.unit
+def test_ssh_connection_is_not_a_default_session_variable(monkeypatch):
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 5000 10.0.0.2 22")
+    assert "SSH_CONNECTION" not in get_session_env_vars()

@@ -187,3 +187,20 @@ def test_hai_wrapper_passes_aliases_when_run_directly(shell, env):
     args = [exe, "--norc", "--noprofile"] if shell == "bash" else [exe, "-f"]
     proc = subprocess.run(args, input=script, capture_output=True, text=True, env=e, timeout=30)
     assert "gst=" in proc.stdout and "git status --short" in proc.stdout, proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_integration_loads_when_hai_is_already_an_alias(shell, env):
+    exe = shutil.which(shell)
+    if exe is None:
+        pytest.skip(f"{shell} is not installed")
+    stubs = "zle() { :; }; bindkey() { :; }\n" if shell == "zsh" else ""
+    script = (
+        f"{stubs}alias hai='hai --debug'\n"
+        f"source {INTEGRATIONS / f'{shell}_integration.sh'} 2>&1\n"
+        "echo LOADED\n"
+    )
+    args = [exe, "--norc", "--noprofile"] if shell == "bash" else [exe, "-f"]
+    proc = subprocess.run(args, input=script, capture_output=True, text=True, env=env, timeout=30)
+    assert "LOADED" in proc.stdout, proc.stdout + proc.stderr
+    assert "parse error" not in proc.stdout + proc.stderr

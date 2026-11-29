@@ -50,7 +50,8 @@ _hai_has_gum() {
 # directly (this wrapper) or from the key binding. hai filters out any that
 # look like they hold a secret, and shows only a few to the model.
 _hai_aliases() { alias 2>/dev/null | head -c 16384; }
-hai() { HAI_SHELL_ALIASES="$(_hai_aliases)" command hai "$@"; }
+# (The `function` keyword: a name already used as an alias still works.)
+function hai { HAI_SHELL_ALIASES="$(_hai_aliases)" command hai "$@"; }
 
 # Helper function to parse JSON response from hai --suggest-only
 _hai_parse_json() {

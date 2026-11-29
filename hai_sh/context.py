@@ -707,12 +707,12 @@ def format_env_context(context: dict[str, Any]) -> str:
 DEFAULT_SESSION_ENV_INCLUDE = [
     "VIRTUAL_ENV", "CONDA_DEFAULT_ENV", "PYENV_VERSION", "NODE_ENV", "NVM_BIN",
     "GOPATH", "JAVA_HOME", "EDITOR", "VISUAL", "PAGER", "LANG", "TERM",
-    "TMUX", "SSH_CONNECTION", "KUBECONFIG", "DOCKER_HOST",
+    "TMUX", "KUBECONFIG", "DOCKER_HOST",
 ]
 SESSION_VALUE_MAX_CHARS = 100
 ALIASES_MAX_INPUT_CHARS = 16 * 1024
 
-_ALIAS_LINE = re.compile(r"^(?:alias\s+)?([^=\s]+)=(.*)$")
+_ALIAS_LINE = re.compile(r"^(?:alias\s+)?([^=\s]+)=(.*)$", re.DOTALL)
 
 
 def get_shell_aliases(raw: Optional[str] = None) -> dict[str, str]:
@@ -733,16 +733,22 @@ def get_shell_aliases(raw: Optional[str] = None) -> dict[str, str]:
     if raw is None:
         raw = os.environ.get("HAI_SHELL_ALIASES", "")
     aliases: dict[str, str] = {}
+    pending = ""
     for line in raw[:ALIASES_MAX_INPUT_CHARS].splitlines():
-        match = _ALIAS_LINE.match(line.strip())
+        # A quoted value may span lines; join until the quotes balance
+        entry = f"{pending}\n{line}" if pending else line.strip()
+        match = _ALIAS_LINE.match(entry)
         if not match:
+            pending = ""
             continue
         name, value = match.groups()
         try:
             words = shlex.split(value)
-            value = words[0] if len(words) == 1 else value
         except ValueError:
+            pending = entry
             continue
+        pending = ""
+        value = words[0] if len(words) == 1 else value
         if value and not _is_sensitive_command(value):
             aliases[name] = value
     return aliases
@@ -774,7 +780,8 @@ def get_session_env_vars(
             continue
         if any(fnmatch.fnmatchcase(name, pattern) for pattern in exclude):
             continue
-        if is_sensitive_env_var(name) or not value:
+        # The raw alias list is passed through its own filter, never as a variable
+        if name == "HAI_SHELL_ALIASES" or is_sensitive_env_var(name) or not value:
             continue
         value = redact_sensitive_output(value)
         if len(value) > SESSION_VALUE_MAX_CHARS:
@@ -1358,6 +1365,13 @@ def _is_sensitive_command(command: str) -> bool:
 
     # curl/wget style basic auth with the password inline: -u user:pass
     if _has_inline_basic_auth(command):
+        return True
+
+    # A password option with its value: --password x / --password=x, or the
+    # -p of a login command (docker/podman/helm login -p x)
+    if re.search(r"--password(?:=|\s+)\S", command) or (
+        re.search(r"\blogin\b", command) and re.search(r"(?:^|\s)-p(?:\s+|=)?\S", command)
+    ):
         return True
 
     # Anything the output redactor would hide (API keys, GitHub tokens,
