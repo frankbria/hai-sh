@@ -3,6 +3,7 @@
 import os
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -232,8 +233,18 @@ def test_disk_space_unreadable_disk(monkeypatch):
     assert m.disk_space(Path("/definitely/not/here")) == (None, None)
 
 
-def test_disk_space_missing_path_measures_its_parent_disk():
-    assert m.disk_space(Path("/definitely/not/here")) == m.disk_space(Path("/"))
+def test_disk_space_missing_path_measures_its_parent_disk(monkeypatch):
+    # Record what's measured rather than comparing live free space, which
+    # changes between two calls on a busy machine (it did on CI's macOS).
+    probed = []
+
+    def fake_usage(path):
+        probed.append(path)
+        return SimpleNamespace(total=500, used=400, free=100)
+
+    monkeypatch.setattr(m.shutil, "disk_usage", fake_usage)
+    assert m.disk_space(Path("/definitely/not/here")) == (100, 500)
+    assert probed == ["/"]
 
 
 # --------------------------------------------------------------------------

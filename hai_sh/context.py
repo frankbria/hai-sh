@@ -11,6 +11,7 @@ environment to provide to the LLM, including:
 
 import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any, Optional
@@ -725,13 +726,40 @@ def _format_file_size(size_bytes: int) -> str:
         return f"{size_bytes / (1024 * 1024 * 1024):.1f} GB"
 
 
+# Words too common in requests to say anything about which file is meant.
+_QUERY_STOPWORDS = frozenset("""
+    the and for all any are can file files folder folders directory directories
+    dir dirs list show find what which where who how why with from into this
+    that these those here there have has had was were will would should could
+    please want need get give tell make let use using about its them then than
+    some every everything something anything
+""".split())
+
+# Language words a request may use for a file type ("the python files").
+_QUERY_EXTENSIONS = {
+    "python": (".py",), "javascript": (".js", ".mjs", ".cjs"),
+    "typescript": (".ts", ".tsx"), "markdown": (".md",), "yaml": (".yaml", ".yml"),
+    "json": (".json",), "shell": (".sh", ".bash", ".zsh"), "bash": (".sh", ".bash"),
+    "rust": (".rs",), "golang": (".go",), "java": (".java",), "html": (".html", ".htm"),
+    "css": (".css",), "csv": (".csv",), "toml": (".toml",), "log": (".log",),
+    "logs": (".log",), "image": (".png", ".jpg", ".jpeg", ".gif", ".svg"),
+    "images": (".png", ".jpg", ".jpeg", ".gif", ".svg"),
+}
+
+
 def _filter_files_by_relevance(
     files: list[dict[str, Any]],
     query: str,
     max_files: int
 ) -> list[dict[str, Any]]:
     """
-    Score files based on query relevance (case-insensitive substring matching).
+    Keep the files a query is about, best match first.
+
+    A whole-query match on the name scores highest (exact, then prefix, then
+    substring). Otherwise each query word of 3+ letters that isn't a stopword
+    scores when it appears in the name, and language words ("python") score
+    for their extensions. If no file matches, the plain listing is returned,
+    so a request like "list everything" still gets files.
 
     Args:
         files: List of file dictionaries
@@ -746,40 +774,83 @@ def _filter_files_by_relevance(
         >>> _filter_files_by_relevance(files, 'test', 10)
         [{'name': 'test.py', 'type': 'file'}]
     """
-    if not query:
-        return files[:max_files]
+    return _rank_files_by_relevance(files, query)[:max_files]
 
-    query_lower = query.lower()
+
+FILE_QUERY_MAX_CHARS = 1000
+
+
+def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+    """All matching files, best first; all files unchanged if none match."""
+    # A request is a sentence; a huge paste would only slow the matching.
+    query_lower = query.lower().strip()[:FILE_QUERY_MAX_CHARS] if query else ""
+    if not query_lower:
+        return list(files)
+
+    words = [
+        w for w in re.findall(r"\w+", query_lower)
+        if len(w) >= 3 and w not in _QUERY_STOPWORDS
+    ]
+    # Words that look like file names ("logs.txt", "src/app.py") match whole.
+    # Split on spaces rather than with one regex, which backtracks on a long
+    # word without a dot.
+    dotted = [
+        w.strip(".,;:!?\"'()[]{}<>")
+        for w in query_lower.split()
+        if re.search(r"\w[./]\w", w)
+    ]
     scored_files = []
 
     for file_info in files:
         name_lower = file_info['name'].lower()
         score = 0
 
-        # Exact match gets highest score
         if name_lower == query_lower:
             score = 1000
-        # Name starts with query
         elif name_lower.startswith(query_lower):
             score = 500
-        # Query is substring of name
         elif query_lower in name_lower:
             score = 100
-        # Check individual query words
         else:
-            query_words = query_lower.split()
-            for word in query_words:
-                if word in name_lower:
+            is_file = file_info.get('type') != 'dir'
+            for name_word in dotted:
+                if name_lower == name_word or name_lower.endswith("/" + name_word):
+                    score += 80  # the very file the request names
+                elif name_word in name_lower:
+                    score += 50
+            for word in words:
+                extensions = _QUERY_EXTENSIONS.get(word)
+                if extensions:
+                    # A language word means a file type: "python" is .py,
+                    # not a python/ directory or what's in it.
+                    if is_file and name_lower.endswith(extensions):
+                        score += 10
+                elif word in name_lower:
+                    score += 10
+                elif is_file and name_lower.endswith("." + word):
                     score += 10
 
         if score > 0:
             scored_files.append((score, file_info))
 
-    # Sort by score descending, then by name
-    scored_files.sort(key=lambda x: (-x[0], x[1]['name'].lower()))
+    if not scored_files:
+        return list(files)
 
-    # Return top max_files
-    return [file_info for _, file_info in scored_files[:max_files]]
+    # When the whole query is a file name that matches, files sharing just
+    # one word with it (secrets.json for "config.json") aren't what was asked
+    # for. A plain word ("python") may also mean a type, so all matches stay.
+    if re.search(r"[./]", query_lower) and any(score >= 100 for score, _ in scored_files):
+        scored_files = [(score, f) for score, f in scored_files if score >= 100]
+
+    # Sort by score descending; Python's sort is stable, so ties keep the
+    # listing order (top level first, directories first, then by name).
+    scored_files.sort(key=lambda x: -x[0])
+    return [file_info for _, file_info in scored_files]
+
+
+# A directory scan stops after this many entries: enough to describe any
+# directory to the model, and a few ms even when a subdirectory is huge.
+FILE_LISTING_SCAN_LIMIT = 1000
 
 
 def get_file_listing_context(
@@ -803,8 +874,13 @@ def get_file_listing_context(
         dict: Dictionary containing file listing with keys:
             - directory: Absolute path to directory
             - files: List of file dicts with keys: name, type (file/dir), size, modified
-            - total_count: Total number of items found
+            - total_count: Number of entries scanned (at most
+              FILE_LISTING_SCAN_LIMIT)
             - truncated: Boolean indicating if list was truncated
+            - scan_limited: True if the scan stopped after reading
+              FILE_LISTING_SCAN_LIMIT entries (hidden ones included)
+            - matched_count: Entries matching the query, when it narrowed
+              the listing; None otherwise
             - depth: Depth level scanned
             - error: Error message if collection failed
 
@@ -820,6 +896,8 @@ def get_file_listing_context(
         "files": [],
         "total_count": 0,
         "truncated": False,
+        "scan_limited": False,
+        "matched_count": None,
         "depth": max_depth,
         "error": None,
     }
@@ -842,42 +920,40 @@ def get_file_listing_context(
             context["error"] = "Path is not a directory"
             return context
 
-        # Collect files using os.scandir for efficiency
-        all_files = []
+        # Breadth-first, so every top-level entry is seen before anything
+        # nested, and stop after FILE_LISTING_SCAN_LIMIT entries so a huge
+        # subdirectory (node_modules, a photo dump) can't stall every query.
+        # DirEntry.is_dir() needs no stat call; only listed files are stat'ed.
+        all_files: list[dict[str, Any]] = []
+        queue: list[tuple[str, int]] = [(directory, 0)]
+        scan_limited = False
+        scanned = 0  # every entry read, hidden ones too
 
-        def scan_directory(path: Path, current_depth: int):
-            """Recursively scan directory up to max_depth."""
-            if current_depth > max_depth:
-                return
-
+        while queue and not scan_limited:
+            path, current_depth = queue.pop(0)
             try:
                 with os.scandir(path) as entries:
                     for entry in entries:
-                        # Skip hidden files unless show_hidden is True
+                        if scanned >= FILE_LISTING_SCAN_LIMIT:
+                            # One entry past the limit: the directory has more.
+                            scan_limited = True
+                            break
+                        scanned += 1
                         if not show_hidden and entry.name.startswith('.'):
                             continue
-
                         try:
-                            # Get file info
-                            stat_info = entry.stat(follow_symlinks=False)
-
-                            file_info = {
-                                "name": entry.name if current_depth == 0 else str(Path(entry.path).relative_to(dir_path)),
-                                "type": "dir" if entry.is_dir(follow_symlinks=False) else "file",
-                                "size": stat_info.st_size,
-                                "modified": stat_info.st_mtime,
-                            }
-
-                            all_files.append(file_info)
-
-                            # Recurse into subdirectories if within depth limit
-                            if entry.is_dir(follow_symlinks=False) and current_depth < max_depth:
-                                scan_directory(Path(entry.path), current_depth + 1)
-
-                        except (PermissionError, OSError):
-                            # Skip files we can't access
+                            is_dir = entry.is_dir(follow_symlinks=False)
+                        except OSError:
                             continue
-
+                        name = entry.name if current_depth == 0 else os.path.relpath(entry.path, directory)
+                        all_files.append({
+                            "name": name,
+                            "type": "dir" if is_dir else "file",
+                            "depth": current_depth,
+                            "_entry": entry,
+                        })
+                        if is_dir and current_depth < max_depth:
+                            queue.append((entry.path, current_depth + 1))
             except PermissionError:
                 if current_depth == 0:
                     context["error"] = "Permission denied reading directory"
@@ -885,26 +961,31 @@ def get_file_listing_context(
                 if current_depth == 0:
                     context["error"] = f"Error reading directory: {e}"
 
-        # Scan the directory
-        scan_directory(dir_path, 0)
+        # Top level first, then directories first, then by name (case-insensitive)
+        all_files.sort(key=lambda x: (x["depth"], x['type'] != 'dir', x['name'].lower()))
 
-        # Sort: directories first, then by name (case-insensitive)
-        all_files.sort(key=lambda x: (x['type'] != 'dir', x['name'].lower()))
-
-        # Track total count before filtering
         context["total_count"] = len(all_files)
+        context["scan_limited"] = scan_limited
 
-        # Filter by relevance if query provided
-        if query:
-            filtered_files = _filter_files_by_relevance(all_files, query, max_files)
-        else:
-            filtered_files = all_files[:max_files]
+        ranked = _rank_files_by_relevance(all_files, query) if query else all_files
+        selected = ranked[:max_files]
+        context["truncated"] = scan_limited or len(ranked) > max_files
+        # How many entries the query matched, when it narrowed the listing
+        context["matched_count"] = len(ranked) if len(ranked) < len(all_files) else None
 
-        context["files"] = filtered_files
-        if query:
-            context["truncated"] = len(_filter_files_by_relevance(all_files, query, len(all_files))) > max_files
-        else:
-            context["truncated"] = len(all_files) > max_files
+        files = []
+        for file_info in selected:
+            entry = file_info.pop("_entry")
+            file_info.pop("depth")
+            try:
+                stat_info = entry.stat(follow_symlinks=False)
+                file_info["size"] = stat_info.st_size
+                file_info["modified"] = stat_info.st_mtime
+            except OSError:
+                file_info["size"] = None
+                file_info["modified"] = None
+            files.append(file_info)
+        context["files"] = files
 
     except OSError as e:
         context["error"] = f"Error accessing directory: {e}"
@@ -947,14 +1028,26 @@ def format_file_listing_context(context: dict[str, Any]) -> str:
     total_count = context.get("total_count", 0)
     truncated = context.get("truncated", False)
 
+    total_shown = f"{total_count}+" if context.get("scan_limited") else str(total_count)
+
+    matched = context.get("matched_count")
+
     # Header
-    if truncated:
-        lines.append(f"Files in {directory} (showing {len(files)} of {total_count}):")
+    if matched is not None:
+        matched_shown = f"{matched}+" if context.get("scan_limited") else str(matched)
+        header = f"Files in {directory} ({matched_shown} of {total_shown} items match the request"
+        if len(files) < matched:
+            header += f", showing {len(files)}"
+        lines.append(header + "):")
+    elif truncated:
+        lines.append(f"Files in {directory} (showing {len(files)} of {total_shown}):")
     else:
         lines.append(f"Files in {directory} ({total_count} items):")
 
     # List files
-    if not files:
+    if not files and context.get("scan_limited"):
+        lines.append("  (no visible entries among the first scanned; there are more)")
+    elif not files:
         lines.append("  (empty)")
     else:
         for file_info in files:
@@ -973,8 +1066,8 @@ def format_file_listing_context(context: dict[str, Any]) -> str:
                     lines.append(f"  {name}")
 
     # Footer if truncated
-    if truncated:
-        lines.append(f"(truncated, showing {len(files)} of {total_count} files)")
+    if truncated and matched is None:
+        lines.append(f"(truncated, showing {len(files)} of {total_shown} files)")
 
     return "\n".join(lines)
 
@@ -1023,6 +1116,14 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
         >>> _get_history_file_path('bash')
         PosixPath('/home/user/.bash_history')
     """
+    # A shell that exports HISTFILE keeps its history there. Most shells don't
+    # export it, so fall back to the default location when it's unset or gone.
+    histfile = os.environ.get("HISTFILE", "")
+    if histfile and shell_type in ("bash", "zsh"):
+        histfile_path = Path(histfile).expanduser()
+        if histfile_path.is_file():
+            return histfile_path
+
     home = os.environ.get("HOME", "")
     if not home:
         return None
@@ -1041,6 +1142,60 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
         return history_file
 
     return None
+
+
+_MAYBE_USER_FLAG = re.compile(r"-[A-Za-z]*u")
+
+# curl's short flags that take a value; one ends a flag cluster.
+_VALUE_FLAGS = frozenset("ACDEHKPQTUXYbcdemortwxyz")
+
+
+def _has_inline_basic_auth(command: str) -> bool:
+    """
+    True if the command passes user:password to -u/--user (curl, wget).
+
+    The command is split into words the way the shell would, so any quoting
+    works: -u 'Alice Smith':pw, "--user=alice:pw", '-ualice:pw'. A short-flag
+    cluster ending in u (-su) takes the next word, as curl does.
+    """
+    # The shell drops a backslash-newline (line continuation) before parsing.
+    command = command.replace("\\\n", "")
+    # Splitting is slow (pure Python); most commands can't hold the flag.
+    if not _MAYBE_USER_FLAG.search(re.sub(r"""['"\\]""", "", command)):
+        return False
+    try:
+        words = shlex.split(command)
+    except ValueError:  # unbalanced quotes
+        words = [w.strip("'\"") for w in command.split()]
+    # curl and wget take user:password; for others (docker, podman, sudo)
+    # a numeric -u 1000:1000 is a uid:gid.
+    http_client = bool(re.search(r"(?<![\w-])(?:curl|wget)(?![\w-])", command))
+    for i, word in enumerate(words):
+        value = ""
+        if word == "--user":
+            value = words[i + 1] if i + 1 < len(words) else ""
+        elif word.startswith("--user="):
+            value = word[len("--user="):]
+        elif re.fullmatch(r"-[A-Za-z].*", word, re.DOTALL):
+            # A short-flag cluster, read like curl does: flags without a
+            # value (-s, -v, -k) may come first; a flag that takes a value
+            # (-o out, -H hdr) takes the rest of the word.
+            for j, flag in enumerate(word[1:], 1):
+                if flag == "u":
+                    rest = word[j + 1:]
+                    value = rest or (words[i + 1] if i + 1 < len(words) else "")
+                    break
+                if flag in _VALUE_FLAGS or not flag.isalpha():
+                    break
+        # A numeric uid:gid (docker run -u 1000:1000) isn't a password.
+        if ":" in value and (http_client or not re.fullmatch(r"\d+:\d+", value)):
+            return True
+    return False
+
+
+# Longer history entries are left out of the prompt: the formatter would cut
+# them to 80 characters anyway, and checking them for secrets costs time.
+HISTORY_MAX_COMMAND_LENGTH = 1000
 
 
 def _is_sensitive_command(command: str) -> bool:
@@ -1093,24 +1248,140 @@ def _is_sensitive_command(command: str) -> bool:
     if re.search(r'-p\S+', command) and "mysql" in command.lower():
         return True
 
-    return False
+    # curl/wget style basic auth with the password inline: -u user:pass
+    if _has_inline_basic_auth(command):
+        return True
+
+    # Anything the output redactor would hide (API keys, GitHub tokens,
+    # user:pass@ URLs, JWTs, ...) must not reach the LLM through history either.
+    from hai_sh.redaction import redact_sensitive_output
+
+    return redact_sensitive_output(command) != command
 
 
-def _parse_bash_history(lines: list[str]) -> list[str]:
+_BASH_TIMESTAMP = re.compile(r"#\d+$")
+
+# Only this much of the end of a history file is read. The newest commands are
+# at the end, and 64 KiB holds over a thousand typical ones, far more than the
+# 100 that history_length allows, so any history is collected in a few ms.
+HISTORY_TAIL_BYTES = 64 * 1024
+
+
+def _read_history_tail(
+    path: Path,
+    max_bytes: Optional[int] = None,
+    continuation: Optional[bytes] = None,
+) -> str:
+    """The text of _read_history_window()."""
+    return _read_history_window(path, max_bytes, continuation)[0]
+
+
+def _read_history_window(
+    path: Path,
+    max_bytes: Optional[int] = None,
+    continuation: Optional[bytes] = None,
+) -> tuple[str, bool]:
     """
-    Parse bash history format (simple line-based).
+    Read the last max_bytes of a history file, starting at a whole entry.
+
+    A line cut by the window is dropped. If `continuation` is given (zsh ends
+    every line but the last of a multi-line entry with a backslash), the rest
+    of an entry that began before the window is dropped too, so a fragment
+    such as the value of a multi-line PASSWORD= never looks like a command.
+
+    Returns:
+        tuple: (text, cut), where cut is True if the file was larger than
+            the window when it was read
+    """
+    if max_bytes is None:
+        max_bytes = HISTORY_TAIL_BYTES
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        start = max(0, size - max_bytes)
+        # Also read the two bytes before the window, to tell whether it starts
+        # a line and whether the line before it continues into it.
+        lead = min(2, start)
+        f.seek(start - lead)
+        # Read just the window: a history file growing meanwhile adds nothing.
+        data = f.read(lead + (size - start))
+    before, data = data[:lead], data[lead:]
+
+    if start > 0:
+        if before.endswith(b"\n"):
+            in_entry = continuation is not None and before.endswith(continuation + b"\n")
+        else:
+            newline = data.find(b"\n")
+            if newline == -1:
+                return "", True
+            # The cut line's end may sit just before the window (when the
+            # window starts on its newline), so look at both parts together.
+            cut_line = before + data[:newline]
+            in_entry = continuation is not None and cut_line.endswith(continuation)
+            data = data[newline + 1:]
+        if in_entry:
+            lines = data.split(b"\n")
+            i = 0
+            while i < len(lines) and lines[i].endswith(continuation):
+                i += 1
+            data = b"\n".join(lines[i + 1:])
+    return data.decode("utf-8", errors="replace"), start > 0
+
+
+def _starts_with_bash_timestamp(path: Path) -> bool:
+    """True if the history file's first line is a bash '#<epoch>' marker."""
+    try:
+        with open(path, "rb") as f:
+            first = f.readline(32).decode("ascii", errors="replace").rstrip("\r\n")
+    except OSError:
+        return False
+    return bool(_BASH_TIMESTAMP.match(first))
+
+
+def _parse_bash_history(lines: list[str], window_cut: bool = False) -> list[str]:
+    """
+    Parse bash history.
+
+    Without timestamps, each line is a command. With HISTTIMEFORMAT set, bash
+    writes "#<epoch>" before each entry, and an entry runs until the next
+    marker: with lithist, a multi-line command keeps its newlines, so its
+    lines belong together.
 
     Args:
         lines: Lines from .bash_history file
+        window_cut: True if only the end of the file was read; lines before
+            the first timestamp are then the rest of a cut entry and dropped
 
     Returns:
         list: Parsed commands
     """
-    commands = []
+    # bash writes the marker at the start of its own line; an indented "#123"
+    # is part of a command (say, a heredoc), not a marker.
+    if not any(_BASH_TIMESTAMP.match(line.rstrip("\r")) for line in lines):
+        return [line.strip() for line in lines if line.strip()]
+
+    commands: list[str] = []
+    entry: Optional[list[str]] = None
+
+    def flush() -> None:
+        if entry is not None:
+            text = "\n".join(entry).strip()
+            if text:
+                commands.append(text)
+
     for line in lines:
-        line = line.strip()
-        if line:
-            commands.append(line)
+        stripped = line.strip()
+        if _BASH_TIMESTAMP.match(line.rstrip("\r")):
+            flush()
+            entry = []
+        elif entry is None:
+            # Before the first timestamp: older, untimed commands, unless the
+            # window cut into an entry.
+            if stripped and not window_cut:
+                commands.append(stripped)
+        else:
+            entry.append(line.rstrip("\r"))
+    flush()
     return commands
 
 
@@ -1126,8 +1397,24 @@ def _parse_zsh_history(lines: list[str]) -> list[str]:
     Returns:
         list: Parsed commands
     """
+    # zsh writes each line but the last of a multi-line command with a
+    # trailing backslash; join those back into one entry first.
+    joined: list[str] = []
+    pending: Optional[str] = None
+    for raw in lines:
+        raw = raw.rstrip("\r")
+        if pending is not None:
+            raw = pending + "\n" + raw
+            pending = None
+        if raw.endswith("\\"):
+            pending = raw[:-1]
+            continue
+        joined.append(raw)
+    if pending is not None:
+        joined.append(pending)
+
     commands = []
-    for line in lines:
+    for line in joined:
         line = line.strip()
         if not line:
             continue
@@ -1189,8 +1476,10 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
         dict: Dictionary containing shell history with keys:
             - commands: List of recent commands (filtered for sensitive data)
             - shell_type: Type of shell ('bash', 'zsh', 'fish', 'unknown')
-            - total_count: Total number of commands in history
-            - filtered_count: Number of commands filtered out for sensitivity
+            - total_count: Number of commands read from the end of the history
+              file (only its last HISTORY_TAIL_BYTES are read)
+            - filtered_count: Number of the newest commands left out as
+              sensitive or longer than HISTORY_MAX_COMMAND_LENGTH
             - error: Error message if collection failed
 
     Example:
@@ -1222,8 +1511,9 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
 
         # Read history file
         try:
-            with open(history_path, "r", encoding="utf-8", errors="replace") as f:
-                content = f.read()
+            content, window_cut = _read_history_window(
+                history_path, continuation=b"\\" if shell_type == "zsh" else None
+            )
         except PermissionError:
             context["error"] = "Permission denied reading history file"
             return context
@@ -1240,24 +1530,33 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
         else:
             # Default to bash parsing
             lines = content.split("\n")
-            all_commands = _parse_bash_history(lines)
+            if (
+                window_cut
+                and not any(_BASH_TIMESTAMP.match(line.rstrip("\r")) for line in lines)
+                and _starts_with_bash_timestamp(history_path)
+            ):
+                # A timestamped history whose window holds no marker is inside
+                # one entry longer than the window: nothing usable in it.
+                all_commands = []
+            else:
+                all_commands = _parse_bash_history(lines, window_cut=window_cut)
 
         context["total_count"] = len(all_commands)
 
-        # Filter sensitive commands and get last N
-        filtered_commands = []
+        # Walk back from the newest command until `length` are kept. Older
+        # ones never reach the prompt, so they aren't checked at all.
+        kept: list[str] = []
         filtered_count = 0
-
-        for command in all_commands:
-            if _is_sensitive_command(command):
+        for command in reversed(all_commands):
+            if len(kept) >= length:
+                break
+            if len(command) > HISTORY_MAX_COMMAND_LENGTH or _is_sensitive_command(command):
                 filtered_count += 1
             else:
-                filtered_commands.append(command)
+                kept.append(command)
 
         context["filtered_count"] = filtered_count
-
-        # Get last N commands (most recent)
-        context["commands"] = filtered_commands[-length:] if length > 0 else []
+        context["commands"] = kept[::-1]
 
     except Exception as e:
         context["error"] = f"Unexpected error: {e}"
@@ -1303,6 +1602,8 @@ def format_shell_history(context: dict[str, Any]) -> str:
     display_commands = commands[-10:]  # Show at most 10
 
     for i, cmd in enumerate(display_commands, 1):
+        # A multi-line command stays on its numbered line
+        cmd = cmd.replace("\r", "").replace("\n", "\\n")
         # Truncate very long commands
         if len(cmd) > 80:
             cmd = cmd[:77] + "..."

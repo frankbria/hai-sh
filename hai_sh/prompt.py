@@ -1258,6 +1258,7 @@ def collect_context(
                 max_files=file_max_files,
                 max_depth=file_max_depth,
                 show_hidden=file_show_hidden,
+                query=query or None,
             )
             formatted_files = format_file_listing_context(files_context)
             if formatted_files:
