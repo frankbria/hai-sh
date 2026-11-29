@@ -258,3 +258,25 @@ def test_current_directory_is_never_cut():
     budgeted = _budget_context(parts, 30)
     assert budgeted.get("cwd") in (None, parts["cwd"])
     assert "..." not in budgeted.get("cwd", "")
+
+
+@pytest.mark.unit
+def test_cut_of_non_ascii_text_fits_the_budget():
+    listing = "\n".join("  東京設計ファイル_%03d.md" % i for i in range(300))
+    parts = {"cwd": "Current directory: /p", "files": listing}
+    report = {}
+    _budget_context(parts, 200, report=report)
+    assert report["truncated"] == ["files"]
+    assert report["used_tokens"] <= 200
+
+
+@pytest.mark.unit
+def test_overflow_ignores_the_safety_margin():
+    config = _ollama({"num_ctx": 4096, "num_predict": 1024})
+    overhead_and_reply = compute_context_budget(config, "")
+    room = 4096 - overhead_and_reply["reply_reserve"] - overhead_and_reply["overhead_tokens"]
+    # A request that leaves less than the margin, but some room, isn't an overflow.
+    query = "x" * ((room - 50) * 3)
+    budget = compute_context_budget(config, query)
+    assert budget["overflow"] is False
+    assert budget["budget"] == 0
