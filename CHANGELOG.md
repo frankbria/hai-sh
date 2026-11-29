@@ -164,6 +164,10 @@ Not yet published to PyPI.
   requests for it. Session memory is now always kept, like the current
   directory.
 
+- Two hai processes changing the config at once (two `hai-model use`, or
+  `hai-model` while the setup wizard runs) could refuse each other or lose
+  a backup (#95). Config changes now take an exclusive lock, one at a time.
+
 - `hai-model pull` crashed on a malformed progress update from Ollama (an
   infinite, NaN, negative or huge count) (#96). The progress fraction is now
   clamped to 0–100% or treated as unknown, and the download continues.
