@@ -42,6 +42,16 @@ def _stored_text(text: Optional[str], limit: int) -> str:
     return redacted[:limit]
 
 
+def _stored_command(command: Optional[str]) -> str:
+    """A command as session memory keeps it: redacted, and not at all if it
+    passes user:password to -u/--user, which the redactor doesn't know."""
+    from hai_sh.context import _has_inline_basic_auth
+
+    if command and _has_inline_basic_auth(command[:MAX_REDACTED_RESULT_CHARS]):
+        return "(command with credentials not stored)"
+    return _stored_text(command[:MAX_REDACTED_RESULT_CHARS] if command else "", MAX_STORED_COMMAND_CHARS)
+
+
 def _stored_result(result: Optional[str]) -> str:
     """
     The part of a command's output session memory keeps: redacted as a
@@ -252,9 +262,7 @@ class SessionMemory:
         # Session memory is written to disk: redact secrets and cap sizes.
         interaction = {
             "query": _stored_text(query[:MAX_REDACTED_RESULT_CHARS] if query else "", MAX_STORED_QUERY_CHARS),
-            "command": _stored_text(
-                command[:MAX_REDACTED_RESULT_CHARS] if command else "", MAX_STORED_COMMAND_CHARS
-            ),
+            "command": _stored_command(command),
             "result": _stored_result(result),
             "success": success,
             "timestamp": time.time(),

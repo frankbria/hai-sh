@@ -980,3 +980,12 @@ class TestSessionThirdReview:
         monkeypatch.setattr(manager.session, "_remove_expired", remove)
         manager.record_session_only("q", "ls")
         manager.session.save()
+
+
+@pytest.mark.unit
+def test_inline_basic_auth_commands_are_not_stored():
+    memory = SessionMemory()
+    memory.add_interaction("call the api", "curl -u alice:" + "open" + "sesame42 https://x", "", True)
+    stored = memory.interactions[0]["command"]
+    assert "opensesame42" not in stored
+    assert stored == "(command with credentials not stored)"
