@@ -865,7 +865,10 @@ def _estimate_tokens(text: str) -> int:
     """
     if not text:
         return 0
-    return -(-len(text) // CHARS_PER_TOKEN)
+    # Characters outside ASCII (CJK, emoji, accented letters) are often a
+    # token each, or more; count them one each, and the rest at 3 per token.
+    ascii_chars = len(text.encode("ascii", "ignore"))
+    return -(-ascii_chars // CHARS_PER_TOKEN) + (len(text) - ascii_chars)
 
 
 # ---------------------------------------------------------------- token budget
@@ -881,6 +884,9 @@ DEFAULT_CONTEXT_WINDOWS = {
     "anthropic": 200_000,
     "local": 4096,
 }
+# OpenAI models with less than the default 128k window ("gpt-4-0613" counts
+# as "gpt-4"). Anthropic's current models all have 200k.
+_OPENAI_SMALL_WINDOWS = {"gpt-4": 8192, "gpt-4-32k": 32_768, "gpt-3.5-turbo": 16_385}
 DEFAULT_REPLY_TOKENS = {"ollama": 1024, "openai": 1000, "anthropic": 1000, "local": 1024}
 
 
@@ -917,6 +923,10 @@ def _provider_window(config: dict[str, Any], name: str) -> int:
         window = _positive_int(_ollama_options(config).get("num_ctx"))
     elif name == "local":
         window = _positive_int(settings.get("context_size"))
+    elif name == "openai":
+        model = settings.get("model")
+        if isinstance(model, str):
+            window = _OPENAI_SMALL_WINDOWS.get(model.split("-0")[0])
     return window or DEFAULT_CONTEXT_WINDOWS.get(name, 4096)
 
 
@@ -1236,6 +1246,9 @@ def _budget_context(
             if content_tokens <= remaining_tokens:
                 result[key] = content
                 remaining_tokens -= content_tokens
+            elif key == "cwd":
+                # A cut path would name a directory that doesn't exist
+                dropped.append(key)
             elif remaining_tokens > 20:
                 # Cut at a line boundary, leaving room for the "\n..." marker;
                 # whatever the cut leaves unused stays available.
