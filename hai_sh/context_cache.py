@@ -38,6 +38,18 @@ def _mtime(path: Path) -> str:
         return "-"
 
 
+def _read_small(path: Path) -> Optional[str]:
+    """A small git file's text, or None: only a regular file is read (a FIFO
+    would block), and bytes that aren't UTF-8 are kept as escapes."""
+    try:
+        if not path.is_file():
+            return None
+        with open(path, "rb") as f:
+            return f.read(4096).decode("utf-8", "surrogateescape").strip()
+    except OSError:
+        return None
+
+
 def _git_dir(directory: Path) -> Optional[Path]:
     """The .git directory of the repository holding `directory`, if any."""
     current = directory.resolve()
@@ -47,9 +59,8 @@ def _git_dir(directory: Path) -> Optional[Path]:
             return candidate
         if candidate.is_file():
             # A worktree or submodule: ".git" names the real git directory
-            try:
-                text = candidate.read_text().strip()
-            except OSError:
+            text = _read_small(candidate)
+            if text is None:
                 return None
             if text.startswith("gitdir:"):
                 return (current / text[len("gitdir:"):].strip()).resolve()
@@ -73,9 +84,8 @@ def cache_key(directory: str) -> str:
 
 def _common_dir(git_dir: Path) -> Path:
     """Where a linked worktree keeps shared refs (branches, stash)."""
-    try:
-        common = (git_dir / "commondir").read_text().strip()
-    except OSError:
+    common = _read_small(git_dir / "commondir")
+    if common is None:
         return git_dir
     return (git_dir / common).resolve()
 
@@ -92,10 +102,7 @@ def git_fingerprint(directory: str) -> str:
         return f"nogit:{_mtime(path)}"
     common = _common_dir(git_dir)
     parts = [str(git_dir), _mtime(path), _mtime(git_dir / "HEAD"), _mtime(git_dir / "index")]
-    try:
-        head = (git_dir / "HEAD").read_text().strip()
-    except OSError:
-        head = ""
+    head = _read_small(git_dir / "HEAD") or ""
     if head.startswith("ref:"):
         parts.append(_mtime(common / head[len("ref:"):].strip()))
     parts.append(_mtime(common / "refs" / "stash"))

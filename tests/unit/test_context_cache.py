@@ -169,3 +169,21 @@ def test_undecodable_path_bytes_do_not_break_the_cache(tmp_path):
     key = "/work/" + b"bad\xff".decode("utf-8", "surrogateescape")
     assert cache.get_or_compute("git", key, "fp", lambda: 1) == 1
     assert cache.get_or_compute("git", key, "fp", lambda: 2) == 1
+
+
+@pytest.mark.unit
+def test_a_fifo_head_does_not_hang(tmp_path):
+    repo = tmp_path / "r"
+    (repo / ".git").mkdir(parents=True)
+    os.mkfifo(repo / ".git" / "HEAD")
+    start = time.perf_counter()
+    git_fingerprint(str(repo))
+    assert time.perf_counter() - start < 1
+
+
+@pytest.mark.unit
+def test_a_non_utf8_ref_name_still_fingerprints(tmp_path):
+    repo = tmp_path / "r"
+    (repo / ".git").mkdir(parents=True)
+    (repo / ".git" / "HEAD").write_bytes(b"ref: refs/heads/caf\xff\n")
+    assert git_fingerprint(str(repo))
