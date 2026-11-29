@@ -8,6 +8,8 @@ This module provides a three-tier memory system for maintaining context:
 - PersistentPreferences: User-wide patterns stored in ~/.hai/preferences.json
 """
 
+import hashlib
+import hmac
 import fcntl
 import json
 import os
@@ -101,6 +103,39 @@ def terminal_session_id() -> str:
     sid = os.getsid(0)
     start = _process_start_time(sid)
     return f"{sid}-{start}" if start else str(sid)
+
+
+DEFAULT_DIRECTORY_MAX_SIZE_KB = 100
+
+
+def _memory_key() -> Optional[bytes]:
+    """
+    This user's key for signing project memory files (~/.hai/memory.key,
+    mode 600), created on first use; None if it can't be read or made.
+    """
+    path = Path.home() / ".hai" / "memory.key"
+    try:
+        return bytes.fromhex(path.read_text().strip())
+    except (OSError, ValueError):
+        pass
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(os.urandom(32).hex())
+        return bytes.fromhex(path.read_text().strip())
+    except FileExistsError:  # another hai created it meanwhile
+        try:
+            return bytes.fromhex(path.read_text().strip())
+        except (OSError, ValueError):
+            return None
+    except (OSError, ValueError):
+        return None
+
+
+def _signature(key: bytes, data: dict[str, Any]) -> str:
+    payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+    return hmac.new(key, payload, hashlib.sha256).hexdigest()
 
 
 def _write_private_json(path: Path, data: dict[str, Any]) -> None:
@@ -376,79 +411,104 @@ class DirectoryMemory:
         preferences: Project-specific settings
     """
 
-    def __init__(self, max_patterns: int = 100):
+    def __init__(
+        self,
+        max_patterns: int = 100,
+        max_size_kb: int = DEFAULT_DIRECTORY_MAX_SIZE_KB,
+    ):
         """
         Initialize directory memory.
 
         Args:
             max_patterns: Maximum command patterns to store
+            max_size_kb: Largest context.json to write (default: 100 KB);
+                the oldest patterns go first
         """
         self.project_name: Optional[str] = None
         self.patterns: list[str] = []
         self.preferences: dict[str, Any] = {}
         self.last_updated: Optional[float] = None
         self.max_patterns = max_patterns
+        self.max_size_bytes = max_size_kb * 1024
 
     def load(self, directory: Path) -> None:
         """
         Load directory memory from .hai/context.json.
 
+        Only a file this user's hai wrote is used: it carries an HMAC made
+        with ~/.hai/memory.key. A context.json that came with a cloned
+        repository (or was edited) is ignored, so a repository can't put
+        "common commands" into hai's prompt.
+
         Args:
             directory: Directory to load from
         """
+        if self.project_name is None:
+            self.project_name = directory.name or None
         context_file = directory / ".hai" / "context.json"
 
-        if not context_file.exists():
+        try:
+            data = json.loads(context_file.read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict):
             return
 
-        try:
-            with open(context_file, "r") as f:
-                data = json.load(f)
+        key = _memory_key()
+        signature = data.pop("signature", None)
+        if key is None or not isinstance(signature, str) or not hmac.compare_digest(
+            signature, _signature(key, data)
+        ):
+            return
 
-            # Guard against non-dict JSON roots
-            if not isinstance(data, dict):
-                return
-
-            self.project_name = data.get("project_name")
-            # Validate/normalize field types
-            patterns = data.get("patterns", [])
-            self.patterns = patterns if isinstance(patterns, list) else []
-            prefs = data.get("preferences", {})
-            self.preferences = prefs if isinstance(prefs, dict) else {}
-            self.last_updated = data.get("last_updated")
-
-        except (json.JSONDecodeError, OSError):
-            # Invalid or unreadable file, use defaults
-            pass
+        if isinstance(data.get("project_name"), str):
+            self.project_name = data["project_name"]
+        patterns = data.get("patterns", [])
+        self.patterns = [p for p in patterns if isinstance(p, str)] if isinstance(patterns, list) else []
+        prefs = data.get("preferences", {})
+        self.preferences = prefs if isinstance(prefs, dict) else {}
+        self.last_updated = data.get("last_updated")
 
     def save(self, directory: Path) -> None:
         """
-        Save directory memory to .hai/context.json.
+        Save directory memory to .hai/context.json, signed, at most
+        max_size_bytes, with a .hai/.gitignore so git leaves it alone.
 
         Args:
-            directory: Directory to save to
+            directory: Project root to save to
         """
+        key = _memory_key()
+        if key is None:
+            return
         hai_dir = directory / ".hai"
         try:
             hai_dir.mkdir(exist_ok=True)
+            gitignore = hai_dir / ".gitignore"
+            if not gitignore.exists():
+                # Keeps hai's files out of `git status` and out of commits
+                gitignore.write_text("*\n")
         except OSError:
             # Can't create directory (permissions or .hai is a file), skip saving
             return
 
-        context_file = hai_dir / "context.json"
-
+        if self.project_name is None:
+            self.project_name = directory.name or None
         self.last_updated = time.time()
 
-        data = {
-            "project_name": self.project_name,
-            "patterns": self.patterns,
-            "preferences": self.preferences,
-            "last_updated": self.last_updated,
-        }
+        while True:
+            data = {
+                "project_name": self.project_name,
+                "patterns": self.patterns,
+                "preferences": self.preferences,
+                "last_updated": self.last_updated,
+            }
+            data["signature"] = _signature(key, {k: v for k, v in data.items()})
+            if len(json.dumps(data)) <= self.max_size_bytes or not self.patterns:
+                break
+            self.patterns = self.patterns[1:]  # oldest first
 
         try:
-            with open(context_file, "w") as f:
-                json.dump(data, f, indent=2)
+            _write_private_json(hai_dir / "context.json", data)
         except OSError:
             # Can't write, ignore
             pass
@@ -460,6 +520,14 @@ class DirectoryMemory:
         Args:
             command: Command pattern to add
         """
+        # The file sits in the project; keep secrets out of it
+        from hai_sh.context import _has_inline_basic_auth
+
+        if not command or _has_inline_basic_auth(command[:MAX_REDACTED_RESULT_CHARS]):
+            return
+        command = _stored_text(command[:MAX_REDACTED_RESULT_CHARS], MAX_STORED_COMMAND_CHARS)
+        if not command:
+            return
         # Avoid duplicates
         if command not in self.patterns:
             self.patterns.append(command)
@@ -499,10 +567,17 @@ class DirectoryMemory:
             Path: Project root directory, or None if not found
         """
         current = start_dir.resolve()
+        try:
+            home = Path.home().resolve()
+        except (OSError, RuntimeError):
+            home = None
 
         # Limit search depth
         for _ in range(20):
-            if (current / ".git").exists() or (current / ".hai").exists():
+            if (current / ".git").exists():
+                return current
+            # ~/.hai is hai's own config directory, not a project marker
+            if (current / ".hai").is_dir() and current != home:
                 return current
 
             parent = current.parent
@@ -769,7 +844,10 @@ class MemoryManager:
             ),
         )
         self.directory = DirectoryMemory(
-            max_patterns=setting("directory_max_patterns", "directory_pattern_limit", 100, 10, 500)
+            max_patterns=setting("directory_max_patterns", "directory_pattern_limit", 100, 10, 500),
+            max_size_kb=setting(
+                "directory_max_size_kb", None, DEFAULT_DIRECTORY_MAX_SIZE_KB, 1, 10240
+            ),
         )
         self.preferences = PersistentPreferences(
             max_patterns=setting("persistent_max_patterns", "preferences_pattern_limit", 500, 50, 2000)
@@ -798,7 +876,9 @@ class MemoryManager:
                 self._working_dir = project_root
                 self.directory.load(project_root)
             else:
-                self._working_dir = cwd
+                # Not in a project: no directory memory, and no .hai/ left
+                # behind in whatever directory hai ran in
+                self._working_dir = None
         except OSError:
             pass
 

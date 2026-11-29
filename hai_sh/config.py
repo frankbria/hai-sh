@@ -85,6 +85,7 @@ DEFAULT_CONFIG = {
         "session_timeout_minutes": 60,
         "directory_enabled": True,
         "directory_max_patterns": 100,
+        "directory_max_size_kb": 100,
         "persistent_enabled": True,
         "persistent_max_patterns": 500,
         "cleanup_interval_hours": 24,

@@ -311,6 +311,12 @@ class MemoryConfig(BaseModel):
         ge=10,
         le=500,
     )
+    directory_max_size_kb: int = Field(
+        default=100,
+        description="Largest project memory file (.hai/context.json) in KB",
+        ge=1,
+        le=10240,
+    )
     persistent_enabled: bool = Field(
         default=True,
         description="Enable persistent preferences (user-wide patterns)",

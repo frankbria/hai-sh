@@ -867,6 +867,9 @@ memory:
   session_enabled: true         # remember this terminal's recent requests
   session_max_interactions: 10  # how many (1-100)
   session_timeout_minutes: 60   # forget them after this long idle
+  directory_enabled: true       # remember commands per project
+  directory_max_patterns: 100
+  directory_max_size_kb: 100    # largest .hai/context.json
 ```
 
 ### Session memory
@@ -888,6 +891,22 @@ into the prompt.
   timeout another terminal could use).
 
 Set `session_enabled: false` to keep nothing between runs.
+
+### Project memory
+
+In a project (a directory with `.git`, or a `.hai` directory you made),
+hai keeps the commands that ran there in `<project root>/.hai/context.json`
+and shows the newest five as the project's common commands.
+
+- Outside a project, nothing is written. `~/.hai` (hai's own config
+  directory) doesn't count as a project.
+- `.hai/.gitignore` (containing `*`) keeps the directory out of `git status`
+  and out of commits, so your commands aren't pushed with the code.
+- The file is signed with a key only you have (`~/.hai/memory.key`). A
+  `context.json` that came with a cloned repository, or was edited, is
+  ignored, so a repository can't put commands into hai's prompt.
+- Secrets are redacted before a command is stored, and the oldest commands
+  are dropped to keep the file under `directory_max_size_kb`.
 
 ## Output Settings
 
