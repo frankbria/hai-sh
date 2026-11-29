@@ -1592,9 +1592,17 @@ GIT_MAX_PATHS_SHOWN = 5
 GIT_MAX_STASHES_SHOWN = 3
 
 
+def _one_line(text: str) -> str:
+    """Escape control characters, so a file name or message can't start a new prompt line."""
+    return "".join(
+        c if c.isprintable() or c == " " else c.encode("unicode_escape").decode("ascii")
+        for c in text
+    )
+
+
 def _format_path_list(paths: list[str], limit: int = GIT_MAX_PATHS_SHOWN) -> str:
     """Join paths with commas, showing at most `limit` and a '(+N more)' count."""
-    shown = ", ".join(paths[:limit])
+    shown = ", ".join(_one_line(p) for p in paths[:limit])
     if len(paths) > limit:
         shown += f" (+{len(paths) - limit} more)"
     return shown
@@ -1632,7 +1640,7 @@ def format_git_context_enhanced(context: dict[str, Any]) -> str:
     lines.append("Git Repository: Yes")
 
     # Branch and commit
-    branch = context.get("branch", "unknown")
+    branch = _one_line(context.get("branch") or "unknown")
     if context.get("commit_hash"):
         branch = f"{branch} ({context['commit_hash']})"
     lines.append(f"Branch: {branch}")
@@ -1677,15 +1685,15 @@ def format_git_context_enhanced(context: dict[str, Any]) -> str:
     if stash_count > 0:
         lines.append(f"Stashes: {stash_count}")
         for stash in context.get("stashes", [])[:GIT_MAX_STASHES_SHOWN]:
-            lines.append(f"  - {stash.get('ref', '?')}: {stash.get('message', '')}")
+            lines.append(f"  - {_one_line(stash.get('ref', '?'))}: {_one_line(stash.get('message', ''))}")
 
     # Recent commits (show up to 3)
     recent_commits = context.get("recent_commits", [])
     if recent_commits:
         lines.append("Recent Commits:")
         for commit in recent_commits[:3]:
-            hash_val = commit.get("hash", "?")
-            msg = commit.get("message", "")
+            hash_val = _one_line(commit.get("hash", "?"))
+            msg = _one_line(commit.get("message", ""))
             # Truncate long messages
             if len(msg) > 50:
                 msg = msg[:47] + "..."
