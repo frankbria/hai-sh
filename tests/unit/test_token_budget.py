@@ -280,3 +280,12 @@ def test_overflow_ignores_the_safety_margin():
     budget = compute_context_budget(config, query)
     assert budget["overflow"] is False
     assert budget["budget"] == 0
+
+
+@pytest.mark.unit
+def test_a_first_line_that_does_not_fit_is_left_out_not_cut():
+    parts = {"cwd": "Current directory: /p", "shell_history": "h" * 600}
+    report = {}
+    budgeted = _budget_context(parts, 60, report=report)
+    assert "shell_history" not in budgeted
+    assert report["dropped"] == ["shell_history"]

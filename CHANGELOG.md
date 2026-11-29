@@ -84,6 +84,20 @@ Not yet published to PyPI.
   before, word overlap alone at a 0.3 threshold dropped nearly everything.
   Stopwords no longer count as overlap. `hai --debug` shows the decision.
 
+- **File listing follows the request** (#41): the listing in the prompt is
+  now filtered by the query (it never was), with request words of 3+ letters
+  that aren't stopwords, and language words matched to extensions ("python"
+  → `.py`). A query that matches no file keeps the plain listing. Scanning
+  stops at 1,000 entries, breadth-first, and only listed files are stat'ed:
+  a project with a 50,000-file `node_modules` took ~860 ms per query at the
+  default depth of 1 and now takes ~3 ms.
+
+- **Git context lists what changed** (#42): the prompt now names the dirty
+  files under "Staged", "Unstaged" and "Untracked" (five per list, then
+  "+N more") and the newest three stashes with their descriptions. Paths with
+  spaces, quotes or renames are exact, and dirty files and ahead/behind come
+  from one `git status --porcelain=v2 --branch` call instead of three.
+
 ### Fixed
 
 - **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
@@ -91,6 +105,19 @@ Not yet published to PyPI.
   holds the context, so the model saw the directory twice and a bogus
   "Git branch: unknown". A system prompt is now used as is. A memory store
   that fails to read is skipped instead of failing the whole request.
+
+- **Shell history context** (#39): bash `HISTTIMEFORMAT` timestamp lines
+  (`#1700000000`) are no longer sent as commands; a multi-line zsh command is
+  one entry; `$HISTFILE` is used when the shell exports it; only the last
+  64 KiB of the history file is read, so a 200,000-line history takes a few
+  milliseconds instead of ~450 ms; and a command holding anything the output
+  redactor hides (API keys, GitHub tokens, `user:pass@` URLs) or `-u user:pass`
+  (quoted or not) is filtered out before it can reach the model. When the
+  64 KiB window starts inside a multi-line zsh entry, the rest of that entry
+  is dropped rather than sent as a command.
+- Output redaction took ~11 s on 32 KB of uppercase text (a regex rescanned
+  the run from every position). The variable-name part is now bounded to 64
+  characters, which gives the same output in linear time.
 
 - The Ctrl+X Ctrl+H binding failed on every query when gum isn't installed:
   hai's "hai is thinking..." line was captured along with the JSON, so the

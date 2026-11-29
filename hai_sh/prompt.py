@@ -1256,6 +1256,10 @@ def _budget_context(
                 # Cut at a line boundary, leaving room for the "\n..." marker;
                 # whatever the cut leaves unused stays available.
                 max_chars = remaining_tokens * CHARS_PER_TOKEN - 4
+                if "\n" not in content[:max_chars]:
+                    # Not even the first line fits; half a line isn't context
+                    dropped.append(key)
+                    continue
                 cut = content[:max_chars].rsplit("\n", 1)[0] + "\n..."
                 # The cut assumes ASCII; text with non-ASCII characters costs
                 # more, so drop lines until it fits.
@@ -1367,6 +1371,7 @@ def collect_context(
                 max_files=file_max_files,
                 max_depth=file_max_depth,
                 show_hidden=file_show_hidden,
+                query=query or None,
             )
             formatted_files = format_file_listing_context(files_context)
             if formatted_files:
