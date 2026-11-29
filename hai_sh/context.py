@@ -1548,6 +1548,11 @@ def get_git_context_enhanced(
             # where status fails but branch and commit still exist.
             basic = get_git_context(directory)
             context.update(basic)
+            if basic.get("is_git_repo"):
+                # Status can also fail by timing out in a huge repository;
+                # stashes are still worth showing.
+                context["stashes"] = _get_stashes(directory)
+                context["stash_count"] = len(context["stashes"])
             if basic.get("is_git_repo") and basic.get("commit_hash"):
                 context["recent_commits"] = _get_recent_commits(directory, max_commits)
                 ahead, behind, remote = _get_upstream_counts(directory)

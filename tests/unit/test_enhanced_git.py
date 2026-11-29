@@ -478,7 +478,7 @@ def test_ahead_and_behind_counts_against_a_real_remote(tmp_path, sample_git_repo
 
     # One commit only on the remote (made from a second clone), two only here.
     other = tmp_path / "other"
-    _git(tmp_path, "clone", str(remote), str(other))
+    _git(tmp_path, "clone", "--branch", branch, str(remote), str(other))
     _git(other, "config", "user.email", "t@example.com")
     _git(other, "config", "user.name", "T")
     (other / "theirs.txt").write_text("t")
@@ -793,3 +793,22 @@ def test_control_characters_in_names_cannot_add_prompt_lines():
     assert "\nInjected" not in formatted
     assert "evil\\nStatus: clean" in formatted
     assert "tab\\there" in formatted
+
+
+@pytest.mark.unit
+def test_stashes_survive_a_failed_status_call(sample_git_repo, monkeypatch):
+    from hai_sh import context as ctx
+
+    (sample_git_repo / "README.md").write_text("change")
+    _git(sample_git_repo, "stash", "push", "-m", "keep me")
+    real = ctx._run_git_bytes
+
+    def status_times_out(directory, *args):
+        return None if args[:1] == ("status",) else real(directory, *args)
+
+    monkeypatch.setattr(ctx, "_run_git_bytes", status_times_out)
+    context = get_git_context_enhanced(str(sample_git_repo))
+
+    assert context["is_git_repo"] is True
+    assert context["stash_count"] == 1
+    assert context["stashes"][0]["message"].endswith("keep me")
