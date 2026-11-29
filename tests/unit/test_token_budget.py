@@ -233,3 +233,28 @@ def test_leftover_after_a_cut_is_still_usable():
     assert budgeted["shell_history"] == "s" * 60
     assert report["truncated"] == ["git"]
     assert report["used_tokens"] <= 100
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "model, window",
+    [("gpt-4", 8192), ("gpt-4-0613", 8192), ("gpt-3.5-turbo", 16_385),
+     ("gpt-4o-mini", 128_000), ("gpt-4-turbo", 128_000), ("gpt-4.1-mini", 128_000)],
+)
+def test_openai_window_depends_on_the_model(model, window):
+    config = {"provider": "openai", "providers": {"openai": {"model": model}}}
+    assert get_context_window(config) == window
+
+
+@pytest.mark.unit
+def test_non_ascii_text_counts_a_token_per_character():
+    assert _estimate_tokens("東京設計") == 4
+    assert _estimate_tokens("abc東京") == 3
+
+
+@pytest.mark.unit
+def test_current_directory_is_never_cut():
+    parts = {"cwd": "Current directory: /" + "d" * 200, "git": "g" * 10}
+    budgeted = _budget_context(parts, 30)
+    assert budgeted.get("cwd") in (None, parts["cwd"])
+    assert "..." not in budgeted.get("cwd", "")
