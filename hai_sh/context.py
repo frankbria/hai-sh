@@ -1629,8 +1629,10 @@ def _run_git_bytes(directory: str, *args: str) -> Optional[str]:
     that isn't valid UTF-8 can't raise, and no newline translation alters paths.
     """
     try:
+        # --no-optional-locks: status mustn't rewrite the index (it would
+        # change the user's repository, and the context cache's fingerprint)
         result = subprocess.run(
-            ["git", *args], cwd=directory, capture_output=True, timeout=5
+            ["git", "--no-optional-locks", *args], cwd=directory, capture_output=True, timeout=5
         )
     except (subprocess.TimeoutExpired, OSError):
         return None

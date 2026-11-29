@@ -58,6 +58,7 @@ DEFAULT_CONFIG = {
         "history_length": 10,
         "include_env_vars": True,
         "include_git_state": True,
+        "cache_ttl_seconds": 30,
         "include_file_listing": True,
         "file_listing_max_files": 20,
         "file_listing_max_depth": 1,

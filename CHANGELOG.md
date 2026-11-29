@@ -79,6 +79,14 @@ Not yet published to PyPI.
   `directory_max_patterns`, `persistent_max_patterns`) are now honoured;
   hai read other names before.
 
+- **Git context is cached between runs** (#51): asking several things in a
+  row in the same directory reuses the git context for up to
+  `context.cache_ttl_seconds` (default 30), unless HEAD, the index, a stash
+  or the directory changed. Collecting it went from ~7 ms to ~0.5 ms on
+  Linux, and saves more on macOS, where each git process costs ~10 ms. hai
+  now runs git with `--no-optional-locks`, so `git status` never rewrites
+  your index.
+
 - **The prompt fits the model's context window** (#48): the context budget is
   what's left of the window after hai's instructions, the request, the reply
   (`num_predict`/`max_tokens`) and a 5% margin, capped by

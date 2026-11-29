@@ -814,6 +814,19 @@ Git: feature-branch, 3 uncommitted changes, 2 staged files
 
 ---
 
+### `cache_ttl_seconds`
+
+**Type**: `integer` (0-3600)
+**Default**: `30`
+
+hai keeps the git context it collected in `~/.hai/cache/` (mode 600) and
+reuses it for this many seconds, unless git's state changed meanwhile: a
+commit, checkout, `git add`, stash, or a file added or removed in the
+directory. Editing a file git already tracks isn't noticed until the time is
+up, which is why it's short. `0` turns the cache off. At most 50 entries are
+kept. hai runs git with `--no-optional-locks`, so it never rewrites your
+index.
+
 ### `max_context_tokens`
 
 **Type**: `integer`
