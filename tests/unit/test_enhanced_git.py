@@ -572,7 +572,11 @@ def test_enhanced_git_context_is_under_50ms(sample_git_repo):
         start = time.perf_counter()
         get_git_context_enhanced(str(sample_git_repo))
         timings.append((time.perf_counter() - start) * 1000)
-    assert min(timings) < 50
+    # Three git processes (test_enhanced_git_context_runs_at_most_three_git_commands
+    # is the real guarantee). macOS CI runners take ~17 ms per git process,
+    # so they get more room; Linux holds the 50 ms target.
+    limit = 100 if sys.platform == "darwin" else 50
+    assert min(timings) < limit
 
 
 @pytest.mark.unit

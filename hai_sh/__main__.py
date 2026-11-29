@@ -755,8 +755,10 @@ def _write_setup_config(updates: dict) -> None:
 
     from hai_sh import models as m
 
-    # Mode 600 from the start (it may hold API keys), replaced atomically.
-    m.replace_private(config_path, "\n".join(lines) + "\n")
+    # Mode 600 from the start (it may hold API keys), replaced atomically,
+    # and not while hai-model is changing the same file
+    with m.config_lock(config_path):
+        m.replace_private(config_path, "\n".join(lines) + "\n")
 
 
 def run_history_search() -> int:
@@ -929,6 +931,10 @@ def main():
             config_path = Path(args.config) if args.config else None
             try:
                 config_dict = load_config(config_path=config_path, use_pydantic=False)
+                # load_config keeps its warnings in the dict; the schema forbids
+                # extra keys, so take them out and show them (#92)
+                for warning in config_dict.pop("_warnings", []):
+                    print(f"Config warning: {warning}", file=sys.stderr)
                 apply_cli_overrides(config_dict, args.provider, args.model, app_mode=True)
                 # Repair bad context/memory values as the standard CLI does
                 for warning in check_context_and_memory(config_dict):

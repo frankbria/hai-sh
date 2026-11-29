@@ -184,6 +184,25 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **Session memory is kept for follow-ups** (found by #54's integration
+  tests): a follow-up like "now only the biggest one" reads as a file
+  request, and #47's relevance filter dropped this terminal's recent
+  requests for it. Session memory is now always kept, like the current
+  directory.
+
+- Two hai processes changing the config at once (two `hai-model use`, or
+  `hai-model` while the setup wizard runs) could refuse each other or lose
+  a backup (#95). Config changes now take an exclusive lock, one at a time.
+
+- `hai-model pull` crashed on a malformed progress update from Ollama (an
+  infinite, NaN, negative or huge count) (#96). The progress fraction is now
+  clamped to 0–100% or treated as unknown, and the download continues.
+
+- `hai --app-mode` failed with "Extra inputs are not permitted" whenever the
+  config produced a warning (for example a provider without an API key):
+  the warnings were left in the config passed to validation (#92). They're
+  now shown and taken out.
+
 - **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
   appended their own context lines after hai's system prompt, which already
   holds the context, so the model saw the directory twice and a bogus
