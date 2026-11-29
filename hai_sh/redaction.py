@@ -108,7 +108,8 @@ def redact_sensitive_output(output: str) -> str:
 
     # Pattern 10: SSH private keys
     redacted = re.sub(
-        r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----',
+        # Any PEM private key: RSA, EC, OPENSSH, DSA, ENCRYPTED (PKCS#8), plain
+        r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----',
         '***SSH_PRIVATE_KEY_REDACTED***',
         redacted
     )
