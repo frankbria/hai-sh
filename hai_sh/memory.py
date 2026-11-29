@@ -136,8 +136,14 @@ def _ignore_private_files(hai_dir: Path) -> None:
             return
         try:
             content = gitignore.read_text(encoding="utf-8", errors="replace")
-            present = {line.strip() for line in content.splitlines()}
-            missing = [rule for rule in _HAI_DIR_PRIVATE if rule not in present]
+            # Last rule wins, as in git: "memory.key" then "!memory.key" means
+            # it isn't ignored, so it's added again after the negation
+            ignored: dict[str, bool] = {}
+            for line in content.splitlines():
+                rule = line.rstrip()
+                if rule.lstrip("!") in _HAI_DIR_PRIVATE:
+                    ignored[rule.lstrip("!")] = not rule.startswith("!")
+            missing = [rule for rule in _HAI_DIR_PRIVATE if not ignored.get(rule)]
             if missing:
                 with open(gitignore, "a") as f:
                     f.write(("\n" if content and not content.endswith("\n") else "") + "\n".join(missing) + "\n")
@@ -673,10 +679,11 @@ class DirectoryMemory:
         Args:
             command: Command pattern to add
         """
-        # The file sits in the project; keep secrets out of it
-        from hai_sh.context import _has_inline_basic_auth
+        # The file sits in the project and reaches the prompt: nothing the
+        # shell-history filter would reject (mysql -p..., -u user:pass, ...)
+        from hai_sh.context import _is_sensitive_command
 
-        if not command or _has_inline_basic_auth(command[:MAX_REDACTED_RESULT_CHARS]):
+        if not command or _is_sensitive_command(command[:MAX_REDACTED_RESULT_CHARS]):
             return
         command = _stored_text(command[:MAX_REDACTED_RESULT_CHARS], MAX_STORED_COMMAND_CHARS)
         if not command:

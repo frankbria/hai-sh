@@ -1617,3 +1617,24 @@ def test_existing_hai_dir_gitignore_gets_the_missing_private_rules(tmp_path, mon
     lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
     assert lines[:2] == ["mine", "sessions/"]
     assert "memory.key" in lines and lines.count("sessions/") == 1
+
+
+@pytest.mark.unit
+def test_project_memory_skips_what_the_history_filter_rejects():
+    memory = DirectoryMemory()
+    memory.add_pattern("mysql -u root -p" + "Open" + "Sesame42 -e 'SELECT 1'")
+    memory.add_pattern("make test")
+    assert memory.patterns == ["make test"]
+
+
+@pytest.mark.unit
+def test_a_negated_key_rule_in_the_home_gitignore_is_overridden(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / ".gitignore").write_text("memory.key\n!memory.key\n")
+    _memory_key()
+    lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
+    assert lines[-1] != "!memory.key"
+    assert lines.index("!memory.key") < len(lines) - 1 - lines[::-1].index("memory.key")
