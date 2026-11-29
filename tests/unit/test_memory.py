@@ -1651,3 +1651,29 @@ def test_a_wildcard_negation_in_the_home_gitignore_is_overridden(tmp_path, monke
     _memory_key()
     lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
     assert lines.index(negation) < len(lines) - 1 - lines[::-1].index("memory.key")
+
+
+@pytest.mark.unit
+def test_a_directory_only_rule_does_not_cover_the_key_file(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / ".gitignore").write_text("memory.key/\n")
+    _memory_key()
+    assert "memory.key" in (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
+
+
+@pytest.mark.unit
+def test_tracking_check_ignores_an_alternate_index(tmp_path, monkeypatch):
+    import subprocess
+
+    from hai_sh.memory import DirectoryMemory as DM
+
+    repo = tmp_path / "repo"
+    (repo / ".hai").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / ".hai" / "context.json").write_text("{}")
+    subprocess.run(["git", "add", "-f", ".hai/context.json"], cwd=repo, check=True)
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "empty-index"))
+    assert DM._tracked_by_git(repo, ".hai/context.json") is True
