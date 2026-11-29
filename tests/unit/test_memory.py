@@ -1084,3 +1084,72 @@ class TestSessionSecondReview:
         manager.record_session_only("q", "ls")
         manager.session.save()
         assert fcntl.LOCK_EX in calls
+
+
+class TestSessionThirdReview:
+    def _manager(self, tmp_path, monkeypatch, sid=4242, **memory):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("hai_sh.memory.os.getsid", lambda pid: sid)
+        monkeypatch.setattr("hai_sh.memory._process_start_time", lambda pid: "1")
+        manager = MemoryManager({"memory": memory} if memory else None)
+        manager.load_all()
+        return manager
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("kind", ["ENCRYPTED PRIVATE KEY", "DSA PRIVATE KEY", "PRIVATE KEY"])
+    def test_pasted_private_keys_are_not_stored_in_any_field(self, kind):
+        memory = SessionMemory()
+        body = ("Q" * 64 + "\n") * 10
+        block = f"-----BEGIN {kind}-----\n{body}-----END {kind}-----"
+        memory.add_interaction("is this ok " + block, "echo '" + block + "'", block, True)
+        stored = json.dumps(memory.interactions)
+        assert "Q" * 64 not in stored
+
+    @pytest.mark.unit
+    def test_an_active_session_keeps_older_requests(self, tmp_path, monkeypatch):
+        clock = [time.time()]
+        monkeypatch.setattr("hai_sh.memory.time.time", lambda: clock[0])
+        manager = self._manager(tmp_path, monkeypatch, session_timeout_minutes=60)
+        manager.record_session_only("at minute 0", "ls")
+        manager.session.save()
+        clock[0] += 50 * 60
+        manager = self._manager(tmp_path, monkeypatch, session_timeout_minutes=60)
+        manager.record_session_only("at minute 50", "pwd")
+        manager.session.save()
+        clock[0] += 15 * 60
+
+        later = self._manager(tmp_path, monkeypatch, session_timeout_minutes=60)
+
+        assert [i["query"] for i in later.session.interactions] == ["at minute 0", "at minute 50"]
+
+    @pytest.mark.unit
+    def test_cleanup_runs_under_the_lock(self, tmp_path, monkeypatch):
+        import fcntl
+
+        manager = self._manager(tmp_path, monkeypatch)
+        held = []
+        real_flock = fcntl.flock
+        real_remove = manager.session._remove_expired
+
+        def flock(fd, op):
+            held.append(op)
+            return real_flock(fd, op)
+
+        def remove(sessions):
+            assert held and held[-1] == fcntl.LOCK_EX
+            return real_remove(sessions)
+
+        monkeypatch.setattr("hai_sh.memory.fcntl.flock", flock)
+        monkeypatch.setattr(manager.session, "_remove_expired", remove)
+        manager.record_session_only("q", "ls")
+        manager.session.save()
+
+
+@pytest.mark.unit
+def test_inline_basic_auth_commands_are_not_stored():
+    memory = SessionMemory()
+    memory.add_interaction("call the api", "curl -u alice:" + "open" + "sesame42 https://x", "", True)
+    stored = memory.interactions[0]["command"]
+    assert "opensesame42" not in stored
+    assert stored == "(command with credentials not stored)"

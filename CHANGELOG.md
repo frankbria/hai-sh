@@ -90,6 +90,23 @@ Not yet published to PyPI.
   written by earlier versions is unsigned, so it's ignored once and then
   rebuilt.
 
+- **The prompt fits the model's context window** (#48): the context budget is
+  what's left of the window after hai's instructions, the request, the reply
+  (`num_predict`/`max_tokens`) and a 5% margin, capped by
+  `max_context_tokens`. The window is Ollama's `options.num_ctx`, or 4096
+  when unset (the server default), so gemma4:e2b no longer gets a prompt
+  that Ollama silently cuts from the start. Tokens are estimated at 3
+  characters each, rounded up. `hai --debug` shows the budget and what was
+  trimmed; a window too small for hai's own instructions prints a warning.
+
+- **File listing follows the request** (#41): the listing in the prompt is
+  now filtered by the query (it never was), with request words of 3+ letters
+  that aren't stopwords, and language words matched to extensions ("python"
+  → `.py`). A query that matches no file keeps the plain listing. Scanning
+  stops at 1,000 entries, breadth-first, and only listed files are stat'ed:
+  a project with a 50,000-file `node_modules` took ~860 ms per query at the
+  default depth of 1 and now takes ~3 ms.
+
 - **Git context lists what changed** (#42): the prompt now names the dirty
   files under "Staged", "Unstaged" and "Untracked" (five per list, then
   "+N more") and the newest three stashes with their descriptions. Paths with
@@ -97,6 +114,19 @@ Not yet published to PyPI.
   from one `git status --porcelain=v2 --branch` call instead of three.
 
 ### Fixed
+
+- **Shell history context** (#39): bash `HISTTIMEFORMAT` timestamp lines
+  (`#1700000000`) are no longer sent as commands; a multi-line zsh command is
+  one entry; `$HISTFILE` is used when the shell exports it; only the last
+  64 KiB of the history file is read, so a 200,000-line history takes a few
+  milliseconds instead of ~450 ms; and a command holding anything the output
+  redactor hides (API keys, GitHub tokens, `user:pass@` URLs) or `-u user:pass`
+  (quoted or not) is filtered out before it can reach the model. When the
+  64 KiB window starts inside a multi-line zsh entry, the rest of that entry
+  is dropped rather than sent as a command.
+- Output redaction took ~11 s on 32 KB of uppercase text (a regex rescanned
+  the run from every position). The variable-name part is now bounded to 64
+  characters, which gives the same output in linear time.
 
 - The Ctrl+X Ctrl+H binding failed on every query when gum isn't installed:
   hai's "hai is thinking..." line was captured along with the JSON, so the

@@ -108,7 +108,8 @@ def redact_sensitive_output(output: str) -> str:
 
     # Pattern 10: SSH private keys
     redacted = re.sub(
-        r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----',
+        # Any PEM private key: RSA, EC, OPENSSH, DSA, ENCRYPTED (PKCS#8), plain
+        r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----',
         '***SSH_PRIVATE_KEY_REDACTED***',
         redacted
     )
@@ -116,7 +117,12 @@ def redact_sensitive_output(output: str) -> str:
     # Pattern 11: Generic long alphanumeric strings (likely keys/tokens)
     # Only redact if they appear after common key indicators
     redacted = re.sub(
-        r'([A-Z_]+(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)\s*[:=]\s*)([a-zA-Z0-9+/=]{20,})',
+        # The name is bounded to 64 characters. Unbounded, a long uppercase
+        # run was rescanned to its end from every position (32 KB took ~11 s).
+        # The keyword must end where the run ends (it's followed by a space,
+        # ':' or '='), so a longer name still matches at the same place with
+        # the same value; its first characters are just left as they are.
+        r'([A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)\s*[:=]\s*)([a-zA-Z0-9+/=]{20,})',
         r'\1***CREDENTIAL_REDACTED***',
         redacted
     )

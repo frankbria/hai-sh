@@ -36,6 +36,24 @@ SESSION_FILE_MAX_AGE_SECONDS = 10080 * 60  # memory.session_timeout_minutes maxi
 MAX_REDACTED_RESULT_CHARS = 64 * 1024
 
 
+def _stored_text(text: Optional[str], limit: int) -> str:
+    """Redacted and capped text; '' if it still holds private key material."""
+    redacted = redact_sensitive_output(text or "")
+    if "PRIVATE KEY-----" in redacted.replace("***SSH_PRIVATE_KEY_REDACTED***", ""):
+        return ""
+    return redacted[:limit]
+
+
+def _stored_command(command: Optional[str]) -> str:
+    """A command as session memory keeps it: redacted, and not at all if it
+    passes user:password to -u/--user, which the redactor doesn't know."""
+    from hai_sh.context import _has_inline_basic_auth
+
+    if command and _has_inline_basic_auth(command[:MAX_REDACTED_RESULT_CHARS]):
+        return "(command with credentials not stored)"
+    return _stored_text(command[:MAX_REDACTED_RESULT_CHARS] if command else "", MAX_STORED_COMMAND_CHARS)
+
+
 def _stored_result(result: Optional[str]) -> str:
     """
     The part of a command's output session memory keeps: redacted as a
@@ -44,10 +62,7 @@ def _stored_result(result: Optional[str]) -> str:
     """
     if not result or len(result) > MAX_REDACTED_RESULT_CHARS:
         return ""
-    redacted = redact_sensitive_output(result)
-    if "PRIVATE KEY-----" in redacted.replace("***SSH_PRIVATE_KEY_REDACTED***", ""):
-        return ""
-    return redacted[:MAX_STORED_RESULT_CHARS]
+    return _stored_text(result, MAX_STORED_RESULT_CHARS)
 
 
 def _process_start_time(pid: int) -> Optional[str]:
@@ -190,21 +205,19 @@ class SessionMemory:
             # One save at a time, so two hai runs in this terminal can't each
             # merge and then overwrite the other's interaction.
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            cutoff = time.time() - self.timeout_minutes * 60
             merged = {self._key(i): i for i in self._read_interactions(path)}
-            merged.update({
-                self._key(i): i for i in self.interactions
-                if self._valid(i) and i["timestamp"] >= cutoff  # don't revive expired ones
-            })
-            self.interactions = sorted(merged.values(), key=lambda i: i["timestamp"])[
+            merged.update({self._key(i): i for i in self.interactions if self._valid(i)})
+            self.interactions = self._since_last_idle_gap(list(merged.values()))[
                 -self.max_interactions:
             ]
             _write_private_json(path, {"last_used": time.time(), "interactions": self.interactions})
+            # Under the lock too, so it can't remove a file another save
+            # has just written.
+            self._remove_expired(sessions)
         except OSError:
             return
         finally:
             os.close(lock_fd)  # closing releases the lock
-        self._remove_expired(sessions)
 
     @staticmethod
     def _key(interaction: dict[str, Any]) -> tuple:
@@ -224,8 +237,22 @@ class SessionMemory:
         interactions = data.get("interactions")
         if not isinstance(interactions, list):
             return []
-        cutoff = time.time() - self.timeout_minutes * 60
-        return [i for i in interactions if self._valid(i) and i["timestamp"] >= cutoff]
+        return [i for i in interactions if self._valid(i)]
+
+    def _since_last_idle_gap(self, interactions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """
+        The interactions after the last idle gap longer than the timeout
+        (none, if the newest is that old): an active session keeps its
+        older requests, and one that went idle doesn't come back.
+        """
+        timeout = self.timeout_minutes * 60
+        ordered = sorted(interactions, key=lambda i: i["timestamp"])
+        later = time.time()
+        for index in range(len(ordered) - 1, -1, -1):
+            if later - ordered[index]["timestamp"] > timeout:
+                return ordered[index + 1:]
+            later = ordered[index]["timestamp"]
+        return ordered
 
     @staticmethod
     def _valid(interaction: Any) -> bool:
@@ -269,8 +296,8 @@ class SessionMemory:
         """
         # Session memory is written to disk: redact secrets and cap sizes.
         interaction = {
-            "query": redact_sensitive_output(query or "")[:MAX_STORED_QUERY_CHARS],
-            "command": redact_sensitive_output(command or "")[:MAX_STORED_COMMAND_CHARS],
+            "query": _stored_text(query[:MAX_REDACTED_RESULT_CHARS] if query else "", MAX_STORED_QUERY_CHARS),
+            "command": _stored_command(command),
             "result": _stored_result(result),
             "success": success,
             "timestamp": time.time(),

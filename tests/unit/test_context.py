@@ -3,10 +3,8 @@ Tests for context collection functionality.
 """
 
 import os
-import stat
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -1389,3 +1387,238 @@ def test_get_file_listing_context_handles_permission_errors(tmp_path, monkeypatc
     assert "files" in result
     assert "error" in result
     assert "directory" in result
+
+
+# ============================================================================
+# File listing: relevance from the user's query, large directories (#41)
+# ============================================================================
+
+
+@pytest.mark.unit
+def test_natural_language_query_matches_by_extension_not_short_words():
+    files = [{'name': n, 'type': 'file'} for n in ["README.md", "main.py", "Makefile", "setup.py"]]
+    result = _filter_files_by_relevance(files, "show me the python files", 20)
+    assert [f['name'] for f in result] == ["main.py", "setup.py"]
+
+
+@pytest.mark.unit
+def test_query_matching_no_file_keeps_the_plain_listing():
+    files = [{'name': n, 'type': 'file'} for n in ["a.txt", "b.txt", "c.txt"]]
+    assert _filter_files_by_relevance(files, "list everything here", 2) == files[:2]
+
+
+@pytest.mark.unit
+def test_punctuation_in_the_query_is_ignored():
+    files = [{'name': n, 'type': 'file'} for n in ["config.yaml", "main.py"]]
+    result = _filter_files_by_relevance(files, "what's in config?", 20)
+    assert [f['name'] for f in result] == ["config.yaml"]
+
+
+@pytest.mark.unit
+def test_top_level_entries_come_before_nested_ones(tmp_path):
+    (tmp_path / "zeta.txt").write_text("z")
+    sub = tmp_path / "aaa"
+    sub.mkdir()
+    for i in range(30):
+        (sub / f"n{i:02d}.txt").write_text("n")
+
+    names = [f["name"] for f in get_file_listing_context(str(tmp_path), max_files=5, max_depth=1)["files"]]
+
+    assert names[:2] == ["aaa", "zeta.txt"]
+
+
+@pytest.mark.unit
+def test_huge_subdirectory_stops_the_scan_at_the_limit(tmp_path, monkeypatch):
+    from hai_sh import context as ctx
+
+    monkeypatch.setattr(ctx, "FILE_LISTING_SCAN_LIMIT", 100)
+    (tmp_path / "top.txt").write_text("t")
+    big = tmp_path / "node_modules"
+    big.mkdir()
+    for i in range(500):
+        (big / f"m{i}.js").write_text("")
+
+    context = get_file_listing_context(str(tmp_path), max_files=20, max_depth=1)
+
+    assert context["total_count"] == 100
+    assert context["truncated"] is True
+    assert context["scan_limited"] is True
+    assert {"node_modules", "top.txt"} <= {f["name"] for f in context["files"]}
+    assert "100+" in format_file_listing_context(context)
+
+
+@pytest.mark.unit
+def test_listing_a_directory_with_a_huge_subdirectory_is_under_30ms(tmp_path):
+    import time
+
+    for i in range(40):
+        (tmp_path / f"file{i}.py").write_text("x")
+    big = tmp_path / "node_modules"
+    big.mkdir()
+    for i in range(5000):
+        (big / f"m{i}.js").write_text("")
+
+    get_file_listing_context(str(tmp_path))  # warm the dentry cache
+    timings = []
+    for _ in range(5):
+        start = time.perf_counter()
+        get_file_listing_context(str(tmp_path), max_files=20, max_depth=1)
+        timings.append((time.perf_counter() - start) * 1000)
+    assert min(timings) < 30
+
+
+@pytest.mark.unit
+def test_only_listed_files_get_sizes(tmp_path):
+    for i in range(5):
+        (tmp_path / f"f{i}.txt").write_text("x" * i)
+    files = get_file_listing_context(str(tmp_path), max_files=3)["files"]
+    assert [f["size"] for f in files] == [0, 1, 2]
+    assert all(isinstance(f["modified"], float) for f in files)
+
+
+@pytest.mark.unit
+def test_collect_context_filters_the_file_listing_by_the_query(tmp_path, monkeypatch):
+    from hai_sh.prompt import collect_context
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("test_login.py", "main.py", "notes.txt"):
+        (tmp_path / name).write_text("x")
+    config = {"context": {
+        "include_file_listing": True, "include_git_state": False, "include_env_vars": False,
+        "include_history": False, "context_relevance_threshold": 0.0,
+    }}
+
+    listing = collect_context(config=config, query="run the login tests")["files"]["formatted"]
+
+    assert "test_login.py" in listing
+    assert "main.py" not in listing and "notes.txt" not in listing
+
+
+@pytest.mark.unit
+def test_hidden_entries_count_toward_the_scan_limit(tmp_path, monkeypatch):
+    from hai_sh import context as ctx
+
+    monkeypatch.setattr(ctx, "FILE_LISTING_SCAN_LIMIT", 50)
+    for i in range(500):
+        (tmp_path / f".dot{i}").write_text("")
+
+    context = get_file_listing_context(str(tmp_path), max_depth=0)
+
+    assert context["scan_limited"] is True
+    assert context["total_count"] == 0
+    assert "of 0+" in format_file_listing_context(context)
+
+
+@pytest.mark.unit
+def test_header_says_when_the_query_filtered_the_listing(tmp_path):
+    (tmp_path / "main.py").write_text("x")
+    (tmp_path / "notes.txt").write_text("x")
+
+    context = get_file_listing_context(str(tmp_path), query="show me the python files")
+    formatted = format_file_listing_context(context)
+
+    assert [f["name"] for f in context["files"]] == ["main.py"]
+    assert context["matched_count"] == 1
+    assert "1 of 2 items match the request" in formatted
+
+
+@pytest.mark.unit
+def test_unfiltered_header_is_unchanged(tmp_path):
+    (tmp_path / "main.py").write_text("x")
+    (tmp_path / "notes.txt").write_text("x")
+
+    formatted = format_file_listing_context(get_file_listing_context(str(tmp_path), query="list everything"))
+
+    assert f"Files in {tmp_path} (2 items):" in formatted
+
+
+@pytest.mark.unit
+def test_non_ascii_query_words_match_file_names():
+    files = [{'name': n, 'type': 'file'} for n in ["a.txt", "東京設計.md", "b.txt"]]
+    result = _filter_files_by_relevance(files, "find 東京設計", 20)
+    assert [f['name'] for f in result] == ["東京設計.md"]
+
+
+@pytest.mark.unit
+def test_match_count_from_a_capped_scan_is_marked_approximate():
+    context = {
+        "directory": "/p", "files": [{"name": "main.py", "type": "file", "size": 1}],
+        "total_count": 10, "truncated": True, "scan_limited": True, "matched_count": 1,
+    }
+    assert "Files in /p (1+ of 10+ items match the request):" in format_file_listing_context(context)
+
+
+@pytest.mark.unit
+def test_scan_reads_no_more_than_the_limit(tmp_path, monkeypatch):
+    from hai_sh import context as ctx
+
+    monkeypatch.setattr(ctx, "FILE_LISTING_SCAN_LIMIT", 5)
+    for i in range(5):
+        (tmp_path / f"f{i}.txt").write_text("x")
+
+    context = get_file_listing_context(str(tmp_path), max_depth=0)
+
+    # Exactly the limit, all read: nothing was left unread.
+    assert context["total_count"] == 5
+    assert context["scan_limited"] is False
+
+
+@pytest.mark.unit
+def test_language_word_matches_only_the_extension():
+    files = [{'name': n, 'type': t} for n, t in
+             [("python", "dir"), ("python/notes.txt", "file"), ("src/main.py", "file")]]
+    result = _filter_files_by_relevance(files, "show me the python files", 20)
+    assert [f['name'] for f in result] == ["src/main.py"]
+
+
+@pytest.mark.unit
+def test_whole_query_match_excludes_files_sharing_only_one_word():
+    files = [{'name': n, 'type': 'file'} for n in ["config.json", "secrets.json"]]
+    result = _filter_files_by_relevance(files, "config.json", 20)
+    assert [f['name'] for f in result] == ["config.json"]
+
+
+@pytest.mark.unit
+def test_bare_language_word_keeps_its_files():
+    files = [{'name': 'python', 'type': 'dir'}, {'name': 'main.py', 'type': 'file'}]
+    result = _filter_files_by_relevance(files, "python", 20)
+    assert {f['name'] for f in result} == {"python", "main.py"}
+
+
+@pytest.mark.unit
+def test_dotted_word_in_a_request_matches_that_file_first():
+    files = [{'name': n, 'type': 'file'} for n in ["app.log", "logs.txt"]]
+    result = _filter_files_by_relevance(files, "show me logs.txt", 1)
+    assert [f['name'] for f in result] == ["logs.txt"]
+
+
+@pytest.mark.unit
+def test_capped_scan_of_hidden_entries_is_not_called_empty():
+    context = {"directory": "/p", "files": [], "total_count": 0, "truncated": True,
+               "scan_limited": True, "matched_count": None}
+    formatted = format_file_listing_context(context)
+    assert "(empty)" not in formatted
+    assert "no visible entries among the first scanned" in formatted
+
+
+@pytest.mark.unit
+def test_exact_file_name_in_a_sentence_beats_a_longer_name_containing_it():
+    files = [{'name': n, 'type': 'file'} for n in ["archive-logs.txt", "logs.txt"]]
+    assert [f['name'] for f in _filter_files_by_relevance(files, "show me logs.txt", 1)] == ["logs.txt"]
+
+
+@pytest.mark.unit
+def test_huge_pasted_word_in_the_query_is_fast():
+    import time
+
+    files = [{'name': f"f{i}.txt", 'type': 'file'} for i in range(100)]
+    query = "find " + "a" * 50_000
+    start = time.perf_counter()
+    _filter_files_by_relevance(files, query, 20)
+    assert time.perf_counter() - start < 0.5
+
+
+@pytest.mark.unit
+def test_backup_and_nested_file_both_kept_for_a_file_name_query():
+    files = [{'name': 'app.py.bak', 'type': 'file'}, {'name': 'src/app.py', 'type': 'file'}]
+    assert {f['name'] for f in _filter_files_by_relevance(files, "app.py", 20)} == {"app.py.bak", "src/app.py"}
