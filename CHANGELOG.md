@@ -79,6 +79,13 @@ Not yet published to PyPI.
   `directory_max_patterns`, `persistent_max_patterns`) are now honoured;
   hai read other names before.
 
+- **v0.2 settings are checked and documented** (#52): a `context` or
+  `memory` value of the wrong type or out of range is reported at startup
+  and replaced by its default, and an unknown key there (a typo) is
+  reported. Before, the CLI used whatever it found. New configs from
+  `hai --init` include the context and memory sections, and
+  CONFIGURATION.md documents every context setting.
+
 - **The prompt fits the model's context window** (#48): the context budget is
   what's left of the window after hai's instructions, the request, the reply
   (`num_predict`/`max_tokens`) and a 5% margin, capped by

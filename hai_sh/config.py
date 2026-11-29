@@ -334,6 +334,61 @@ def validate_config(config: dict) -> list[str]:
     return warnings
 
 
+# Older names for memory settings that hai still reads (MemoryManager)
+_LEGACY_SETTING_NAMES = {
+    "memory": {"session_size", "directory_pattern_limit", "preferences_pattern_limit"},
+}
+
+
+def check_context_and_memory(config: dict) -> list[str]:
+    """
+    Check the `context` and `memory` settings against the schema.
+
+    The CLI loads the config without full validation (an unknown key
+    anywhere would stop it), so this checks these two sections on their own:
+    a value of the wrong type or out of range is reported and replaced by
+    its default, so hai behaves as documented; an unknown key is reported
+    (a typo would otherwise do nothing, silently) and left in place.
+
+    Args:
+        config: Loaded configuration dictionary (changed in place)
+
+    Returns:
+        list[str]: One message per problem
+    """
+    if not PYDANTIC_AVAILABLE:
+        return []
+    from pydantic import ValidationError
+
+    from hai_sh.schema import ContextConfig, MemoryConfig
+
+    warnings = []
+    for section, model in (("context", ContextConfig), ("memory", MemoryConfig)):
+        values = config.get(section)
+        if values is None:
+            continue
+        if not isinstance(values, dict):
+            warnings.append(f"Config: '{section}' should be a mapping of settings; ignoring it.")
+            config[section] = {}
+            continue
+        known = set(model.model_fields)
+        for key in values:
+            if key not in known and key not in _LEGACY_SETTING_NAMES.get(section, set()):
+                warnings.append(f"Config: unknown setting {section}.{key} (no effect).")
+        for key in sorted(known & set(values)):
+            try:
+                model(**{key: values[key]})
+            except ValidationError as e:
+                default = model.model_fields[key].get_default(call_default_factory=True)
+                reason = e.errors()[0].get("msg", "invalid value")
+                warnings.append(
+                    f"Config: {section}.{key} = {values[key]!r} is not valid ({reason}); "
+                    f"using {default!r}."
+                )
+                values[key] = default
+    return warnings
+
+
 def load_config(
     config_path: Optional[Path] = None,
     use_defaults: bool = True,
