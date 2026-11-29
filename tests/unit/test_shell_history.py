@@ -2,8 +2,6 @@
 Tests for shell history collection functionality.
 """
 
-import os
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -512,3 +510,184 @@ git push origin main
     formatted = format_shell_history(context)
     assert isinstance(formatted, str)
     assert len(formatted) > 0
+
+
+# ============================================================================
+# History formats, HISTFILE, credential filtering and speed (#39)
+# ============================================================================
+
+_FAKE_PW = "not-a-real-password"
+
+
+@pytest.mark.unit
+def test_bash_timestamp_lines_are_not_commands(monkeypatch, tmp_path):
+    """With HISTTIMEFORMAT set, bash writes a '#<epoch>' line before each command."""
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_history").write_text(
+        "#1700000000\nls -la\n#1700000005\ngit status\n# a real comment\n"
+    )
+
+    context = get_shell_history(length=10)
+
+    assert context["commands"] == ["ls -la", "git status", "# a real comment"]
+    assert context["total_count"] == 3
+
+
+@pytest.mark.unit
+def test_zsh_multiline_command_is_one_entry(monkeypatch, tmp_path):
+    """zsh stores a multi-line command as lines ending in a backslash."""
+    monkeypatch.setenv("SHELL", "/usr/bin/zsh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".zsh_history").write_text(
+        ": 1700000000:0;for f in *.txt; do\\\n  wc -l $f\\\ndone\n"
+        ": 1700000001:0;git status\n"
+    )
+
+    context = get_shell_history(length=10)
+
+    assert context["commands"] == ["for f in *.txt; do\n  wc -l $f\ndone", "git status"]
+
+
+@pytest.mark.unit
+def test_histfile_env_var_is_used_when_set(monkeypatch, tmp_path):
+    """A shell that exports HISTFILE keeps its history there, not in ~/."""
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_history").write_text("from-home\n")
+    custom = tmp_path / "elsewhere_history"
+    custom.write_text("from-histfile\n")
+    monkeypatch.setenv("HISTFILE", str(custom))
+
+    assert get_shell_history(length=10)["commands"] == ["from-histfile"]
+
+
+@pytest.mark.unit
+def test_histfile_env_var_missing_file_falls_back_to_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_history").write_text("from-home\n")
+    monkeypatch.setenv("HISTFILE", str(tmp_path / "does-not-exist"))
+
+    assert get_shell_history(length=10)["commands"] == ["from-home"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git clone https://alice:" + _FAKE_PW + "@example.com/repo.git",
+        # Built at runtime so secret scanners don't flag a literal fake credential.
+        " ".join(["curl", "-u", "alice" + ":" + _FAKE_PW, "https://api.example.com"]),
+        " ".join(["curl", "--user", "alice" + ":" + _FAKE_PW, "https://api.example.com"]),
+        "echo ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        "echo sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD",
+    ],
+)
+def test_commands_with_credentials_are_sensitive(command):
+    assert _is_sensitive_command(command)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    ["git clone https://example.com/repo.git", "curl -u alice https://example.com", "ls -la"],
+)
+def test_commands_without_credentials_are_not_sensitive(command):
+    assert not _is_sensitive_command(command)
+
+
+@pytest.mark.unit
+def test_only_the_tail_of_a_huge_history_is_read(monkeypatch, tmp_path):
+    """The newest commands come from the end; a partial first line is dropped."""
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    lines = [f"echo command-{i:06d}" for i in range(200_000)]
+    (tmp_path / ".bash_history").write_text("\n".join(lines) + "\n")
+
+    context = get_shell_history(length=10)
+
+    assert context["commands"] == lines[-10:]
+    assert 0 < context["total_count"] < len(lines)
+    assert all(c.startswith("echo command-") and len(c) == 19 for c in context["commands"])
+
+
+@pytest.mark.unit
+def test_huge_history_is_collected_in_under_100ms(monkeypatch, tmp_path):
+    import time
+
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with open(tmp_path / ".bash_history", "w") as f:
+        for i in range(200_000):
+            f.write(f"git commit -m 'change number {i}' --amend\n")
+
+    get_shell_history(length=10)  # warm imports and the page cache
+    timings = []
+    for _ in range(5):  # best of 5, so one slow CI moment doesn't fail it
+        start = time.perf_counter()
+        context = get_shell_history(length=100)
+        timings.append((time.perf_counter() - start) * 1000)
+
+    assert len(context["commands"]) == 100
+    assert min(timings) < 100
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_quoted_basic_auth_with_spaces_is_sensitive(quote):
+    user = quote + "Alice Smith:" + "open" + "sesame42" + quote
+    assert _is_sensitive_command(" ".join(["curl", "-u", user, "https://example.com"]))
+    assert _is_sensitive_command(" ".join(["curl", "--user=" + user, "https://example.com"]))
+
+
+@pytest.mark.unit
+def test_tail_cut_inside_a_zsh_multiline_entry_drops_the_whole_entry(monkeypatch, tmp_path):
+    """Continuation lines of an entry cut by the tail window aren't commands."""
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/usr/bin/zsh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    head = ": 1700000000:0;echo old\n" * 50
+    entry = ": 1700000001:0;export PASSWORD=$(cat <<EOF\\\nsecret-part-one\\\nsecret-part-two\\\nEOF\\\n)\n"
+    tail = ": 1700000002:0;git status\n"
+    content = head + entry + tail
+    (tmp_path / ".zsh_history").write_text(content)
+    # Cut the window inside the first line of the multi-line entry.
+    cut = len(content) - content.index("PASSWORD")
+    monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", cut)
+
+    commands = get_shell_history(length=10)["commands"]
+
+    assert commands == ["git status"]
+
+
+@pytest.mark.unit
+def test_tail_cut_at_a_continuation_line_start_drops_the_rest_of_the_entry(monkeypatch, tmp_path):
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/usr/bin/zsh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    content = (
+        ": 1700000000:0;echo old\n"
+        ": 1700000001:0;export PASSWORD=\\\nsecret-value\n"
+        ": 1700000002:0;git status\n"
+    )
+    (tmp_path / ".zsh_history").write_text(content)
+    cut = len(content) - content.index("secret-value")
+    monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", cut)
+
+    assert get_shell_history(length=10)["commands"] == ["git status"]
+
+
+@pytest.mark.unit
+def test_tail_cut_exactly_at_a_line_start_keeps_that_line(monkeypatch, tmp_path):
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    content = "first\nsecond\nthird\n"
+    (tmp_path / ".bash_history").write_text(content)
+    monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", len("second\nthird\n"))
+
+    assert get_shell_history(length=10)["commands"] == ["second", "third"]
