@@ -528,7 +528,7 @@ def test_generate_system_prompt_overrides_default(mock_anthropic_client, minimal
 
 @pytest.mark.unit
 def test_generate_system_prompt_with_context(mock_anthropic_client, minimal_config):
-    """Test system_prompt is combined with context."""
+    """A system prompt is used as is: hai builds it with the context already in it."""
     provider = AnthropicProvider(minimal_config)
 
     system_prompt = "You are a JSON command generator."
@@ -550,8 +550,8 @@ def test_generate_system_prompt_with_context(mock_anthropic_client, minimal_conf
 
         # Should contain both system prompt and context
         assert "JSON command generator" in system_msg
-        assert "/home/user/project" in system_msg
-        assert "main" in system_msg
+        # Not appended again (it was, twice over, before #53)
+        assert "/home/user/project" not in system_msg
 
 
 @pytest.mark.unit
