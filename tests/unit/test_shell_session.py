@@ -203,3 +203,18 @@ def test_credentials_in_any_url_are_redacted(monkeypatch, scheme):
     monkeypatch.setenv("MY_URL", f"{scheme}://default:{secret}@cache:6379/0")
     found = get_session_env_vars(include=["MY_URL"])
     assert secret not in found.get("MY_URL", "")
+
+
+@pytest.mark.unit
+def test_https_url_password_with_a_colon_is_redacted(monkeypatch):
+    secret = "open:" + "sesame42"
+    monkeypatch.setenv("DOCKER_HOST", f"https://me:{secret}@docker.example.com")
+    assert "sesame42" not in get_session_env_vars().get("DOCKER_HOST", "")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("sep", [";", "&&", "|", "&"])
+def test_redis_cli_after_a_separator_is_seen(sep):
+    from hai_sh.context import _is_sensitive_command
+
+    assert _is_sensitive_command(f"cd /tmp{sep}redis-cli -a " + "open" + "sesame42 ping")

@@ -1260,8 +1260,10 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
 
 
 def _shell_words(command: str) -> list[str]:
-    """The command split as the shell would (quotes removed, continuations joined)."""
+    """The command split as the shell would (quotes removed, continuations
+    joined, ; & | as separators even without spaces around them)."""
     command = command.replace("\\\n", "")
+    command = re.sub(r"[;&|]+", " ; ", command)
     try:
         return shlex.split(command)
     except ValueError:  # unbalanced quotes
