@@ -830,3 +830,18 @@ def test_stash_lines_without_the_separator_are_not_stashes(sample_git_repo, monk
     stashes = ctx._get_stashes(str(sample_git_repo))
 
     assert stashes == [{"ref": "stash@{0}", "message": "On main: wip"}]
+
+
+@pytest.mark.unit
+def test_secrets_in_stash_and_commit_messages_are_redacted():
+    secret = "sk-" + "b" * 40
+    context = _dirty_context()
+    context["stash_count"] = 1
+    context["stashes"] = [{"ref": "stash@{0}", "message": "On main: key " + secret}]
+    context["recent_commits"] = [{"hash": "abc1234", "message": "temp TOKEN=" + "c" * 30}]
+
+    formatted = format_git_context_enhanced(context)
+
+    assert secret not in formatted
+    assert "c" * 30 not in formatted
+    assert "REDACTED" in formatted

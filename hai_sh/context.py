@@ -15,6 +15,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
+from hai_sh.redaction import redact_sensitive_output
+
 # Cache for git availability check (avoids repeated subprocess calls)
 _git_available: Optional[bool] = None
 
@@ -1695,7 +1697,8 @@ def format_git_context_enhanced(context: dict[str, Any]) -> str:
     if stash_count > 0:
         lines.append(f"Stashes: {stash_count}")
         for stash in context.get("stashes", [])[:GIT_MAX_STASHES_SHOWN]:
-            lines.append(f"  - {_one_line(stash.get('ref', '?'))}: {_one_line(stash.get('message', ''))}")
+            message = redact_sensitive_output(stash.get("message", ""))
+            lines.append(f"  - {_one_line(stash.get('ref', '?'))}: {_one_line(message)}")
 
     # Recent commits (show up to 3)
     recent_commits = context.get("recent_commits", [])
@@ -1703,7 +1706,8 @@ def format_git_context_enhanced(context: dict[str, Any]) -> str:
         lines.append("Recent Commits:")
         for commit in recent_commits[:3]:
             hash_val = _one_line(commit.get("hash", "?"))
-            msg = _one_line(commit.get("message", ""))
+            # Messages go to the model (maybe a hosted one): hide secrets
+            msg = _one_line(redact_sensitive_output(commit.get("message", "")))
             # Truncate long messages
             if len(msg) > 50:
                 msg = msg[:47] + "..."
