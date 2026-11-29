@@ -526,7 +526,7 @@ def run_setup_wizard() -> int:
         print(gum.error(f"Config not saved: {e}"))
         return 1
     print()
-    print(gum.success(f"Configuration saved to ~/.hai/config.yaml"))
+    print(gum.success("Configuration saved to ~/.hai/config.yaml"))
 
     # Offer shell integration
     print()
@@ -860,6 +860,15 @@ def print_output(text: str) -> None:
         print(text)
 
 
+def _remember_in_session(memory_manager, query: str, command: str) -> None:
+    """Record a request that wasn't run in session memory; never fails hai."""
+    try:
+        memory_manager.record_session_only(query, command)
+        memory_manager.save_all()
+    except Exception as e:  # memory is a convenience; the answer was given
+        _logger.debug("Could not save session memory: %s", e)
+
+
 def main():
     """Main entry point for the hai CLI."""
     debug_mode = "--debug" in sys.argv
@@ -1072,6 +1081,9 @@ def main():
                 "confidence": confidence
             }
             print(json.dumps(output))
+            # The shell binding puts the command on the line for the user to
+            # run; the session remembers what was asked and suggested.
+            _remember_in_session(memory_manager, user_query, command)
             return 0
 
         # Determine color settings
@@ -1098,6 +1110,7 @@ def main():
             # Question Mode: Display explanation without command execution
             print(f"\n{explanation}")
             print(f"\n{BOLD}Confidence:{RESET} {conf_color}{confidence}%{RESET}")
+            _remember_in_session(memory_manager, user_query, "")
             return 0
 
         # Command Mode: Execute-first display with optional auto-execute

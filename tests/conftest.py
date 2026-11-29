@@ -408,3 +408,14 @@ skip_if_no_ollama = pytest.mark.skipif(
     not is_ollama_available() or not is_ollama_model_available(OLLAMA_TEST_MODEL),
     reason=f"Ollama not running on localhost:11434 or model '{OLLAMA_TEST_MODEL}' not available",
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory, monkeypatch):
+    """
+    Give every test its own empty HOME, so nothing a test runs (config init,
+    preferences, session memory) reads or writes the developer's ~/.hai.
+    Tests that need a particular HOME still set it themselves.
+    """
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))

@@ -2,10 +2,8 @@
 Tests for the memory system (session, directory, persistent).
 """
 
-import json
+import os
 import time
-from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -31,7 +29,7 @@ class TestSessionMemory:
         memory = SessionMemory()
 
         assert memory.interactions == []
-        assert memory.max_interactions == 20  # Default limit
+        assert memory.max_interactions == 10  # Default limit (#43)
 
     @pytest.mark.unit
     def test_session_memory_custom_limit(self):
@@ -615,3 +613,157 @@ class TestMemoryIntegration:
         assert manager2.session is not None
         assert manager2.directory is not None
         assert manager2.preferences is not None
+
+
+# ============================================================================
+# Session memory per terminal (#43)
+# ============================================================================
+
+
+class TestSessionPerTerminal:
+    """Session memory lasts as long as the terminal session, across hai runs."""
+
+    def _manager(self, tmp_path, monkeypatch, sid=4242, start="111", **memory):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("hai_sh.memory.os.getsid", lambda pid: sid)
+        monkeypatch.setattr("hai_sh.memory._process_start_time", lambda pid: start)
+        manager = MemoryManager({"memory": memory} if memory else None)
+        manager.load_all()
+        return manager
+
+    @pytest.mark.unit
+    def test_history_carries_over_to_the_next_run_in_the_same_terminal(self, tmp_path, monkeypatch):
+        first = self._manager(tmp_path, monkeypatch)
+        first.update_memory("list files", "ls -la", "a b", True)
+        first.save_all()
+
+        second = self._manager(tmp_path, monkeypatch)
+
+        assert [i["command"] for i in second.session.interactions] == ["ls -la"]
+        assert "ls -la" in second.session.format_for_context()
+
+    @pytest.mark.unit
+    def test_a_new_terminal_starts_empty(self, tmp_path, monkeypatch):
+        first = self._manager(tmp_path, monkeypatch, sid=1)
+        first.update_memory("q", "ls", "", True)
+        first.save_all()
+
+        assert self._manager(tmp_path, monkeypatch, sid=2).session.interactions == []
+
+    @pytest.mark.unit
+    def test_a_reused_session_id_with_another_start_time_starts_empty(self, tmp_path, monkeypatch):
+        first = self._manager(tmp_path, monkeypatch, sid=7, start="100")
+        first.update_memory("q", "ls", "", True)
+        first.save_all()
+
+        assert self._manager(tmp_path, monkeypatch, sid=7, start="999").session.interactions == []
+
+    @pytest.mark.unit
+    def test_session_expires_after_the_timeout(self, tmp_path, monkeypatch):
+        first = self._manager(tmp_path, monkeypatch, session_timeout_minutes=30)
+        first.update_memory("q", "ls", "", True)
+        first.save_all()
+
+        later = time.time() + 31 * 60
+        monkeypatch.setattr("hai_sh.memory.time.time", lambda: later)
+
+        assert self._manager(tmp_path, monkeypatch, session_timeout_minutes=30).session.interactions == []
+
+    @pytest.mark.unit
+    def test_expired_session_files_of_other_terminals_are_removed(self, tmp_path, monkeypatch):
+        old = self._manager(tmp_path, monkeypatch, sid=1)
+        old.update_memory("q", "ls", "", True)
+        old.save_all()
+        sessions = tmp_path / ".hai" / "sessions"
+        stale = next(sessions.iterdir())
+        os.utime(stale, (time.time() - 3 * 3600, time.time() - 3 * 3600))
+
+        current = self._manager(tmp_path, monkeypatch, sid=2)
+        current.update_memory("q", "pwd", "", True)
+        current.save_all()
+
+        assert not stale.exists()
+        assert len(list(sessions.iterdir())) == 1
+
+    @pytest.mark.unit
+    def test_default_limit_is_ten_and_the_config_key_is_honoured(self, tmp_path, monkeypatch):
+        assert self._manager(tmp_path, monkeypatch).session.max_interactions == 10
+        assert self._manager(tmp_path, monkeypatch, session_max_interactions=3).session.max_interactions == 3
+
+    @pytest.mark.unit
+    def test_session_can_be_switched_off(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch, session_enabled=False)
+        manager.update_memory("q", "ls", "", True)
+        manager.save_all()
+        assert not (tmp_path / ".hai" / "sessions").exists()
+        assert manager.session.interactions == []
+
+    @pytest.mark.unit
+    def test_stored_session_stays_under_1mb(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch, session_max_interactions=100)
+        for i in range(100):
+            manager.update_memory("q" * 5000, "c" * 5000, "r" * 1_000_000, True)
+        manager.save_all()
+
+        (session_file,) = (tmp_path / ".hai" / "sessions").iterdir()
+        assert session_file.stat().st_size < 1_000_000
+
+    @pytest.mark.unit
+    def test_session_file_is_private_and_redacted(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch)
+        secret = "sk-" + "a" * 40
+        manager.update_memory("use key " + secret, "echo " + secret, "out " + secret, True)
+        manager.save_all()
+
+        (session_file,) = (tmp_path / ".hai" / "sessions").iterdir()
+        assert secret not in session_file.read_text()
+        assert session_file.stat().st_mode & 0o077 == 0
+        assert (tmp_path / ".hai" / "sessions").stat().st_mode & 0o077 == 0
+
+    @pytest.mark.unit
+    def test_corrupt_session_file_starts_empty(self, tmp_path, monkeypatch):
+        first = self._manager(tmp_path, monkeypatch)
+        first.update_memory("q", "ls", "", True)
+        first.save_all()
+        (session_file,) = (tmp_path / ".hai" / "sessions").iterdir()
+        session_file.write_text("{not json")
+
+        assert self._manager(tmp_path, monkeypatch).session.interactions == []
+
+    @pytest.mark.unit
+    def test_suggestions_and_answers_go_to_the_session_only(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch)
+        manager.record_session_only("find big files", "du -sh * | sort -h")
+        manager.record_session_only("what is a symlink", "")
+
+        assert [i["query"] for i in manager.session.interactions] == ["find big files", "what is a symlink"]
+        assert manager.directory.patterns == []
+        assert manager.preferences.command_patterns == {}
+        assert '"what is a symlink" → (answered)' in manager.session.format_for_context()
+
+    @pytest.mark.unit
+    def test_old_config_key_names_still_work(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch, session_size=4, directory_pattern_limit=20,
+                                preferences_pattern_limit=60)
+        assert manager.session.max_interactions == 4
+        assert manager.directory.max_patterns == 20
+        assert manager.preferences.max_patterns == 60
+
+    @pytest.mark.unit
+    def test_schema_key_names_are_honoured(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch, directory_max_patterns=30, persistent_max_patterns=70)
+        assert manager.directory.max_patterns == 30
+        assert manager.preferences.max_patterns == 70
+
+
+@pytest.mark.unit
+def test_process_start_time_reads_proc_on_linux():
+    from hai_sh.memory import _process_start_time
+
+    start = _process_start_time(os.getpid())
+    if os.path.exists("/proc/self/stat"):
+        assert start is not None and start.isdigit()
+    else:
+        assert start is None
+    assert _process_start_time(2**31 - 1) is None

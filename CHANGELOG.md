@@ -67,6 +67,18 @@ Not yet published to PyPI.
   trusted publishing (no stored token). A TestPyPI run installs the uploaded
   wheel back on Linux and macOS before it passes. See RELEASING.md.
 
+- **Session memory lasts for the terminal** (#43): hai remembers the
+  current terminal's recent requests and what it suggested or ran (10 by
+  default, `memory.session_max_interactions`) across runs. Before, it was
+  empty on every run. Each terminal tab or tmux pane is its own session,
+  found from the shell's session ID, so a new terminal starts empty. Shell
+  binding suggestions and answered questions count too. Stored in
+  `~/.hai/sessions/` (mode 600, redacted, capped in size) and forgotten
+  after `memory.session_timeout_minutes` (default 60) idle. The memory
+  limits in the config schema (`session_max_interactions`,
+  `directory_max_patterns`, `persistent_max_patterns`) are now honoured;
+  hai read other names before.
+
 ### Fixed
 
 - The Ctrl+X Ctrl+H binding failed on every query when gum isn't installed:

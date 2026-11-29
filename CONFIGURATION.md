@@ -20,6 +20,7 @@ Complete guide for configuring hai-sh to work with your preferred LLM provider a
   - [licence_policy](#licence_policy)
   - [Upgrading from v0.1.4](#upgrading-from-v014)
 - [Context Settings](#context-settings)
+- [Memory Settings](#memory-settings)
 - [Output Settings](#output-settings)
 - [Example Configurations](#example-configurations)
   - [Provider Fallback Chain Configuration](#provider-fallback-chain-configuration)
@@ -819,6 +820,35 @@ context:
 ```
 
 ---
+
+## Memory Settings
+
+```yaml
+memory:
+  enabled: true                 # master switch
+  session_enabled: true         # remember this terminal's recent requests
+  session_max_interactions: 10  # how many (1-100)
+  session_timeout_minutes: 60   # forget them after this long idle
+```
+
+### Session memory
+
+hai remembers the requests you made in the current terminal (tab, window or
+tmux pane) and what it suggested or ran, so a follow-up like "do that again"
+or "now only the large ones" has something to refer to. The newest five go
+into the prompt.
+
+- **One terminal, one session**: each terminal's shell is its own session;
+  every `hai` run and every Ctrl+X Ctrl+H from it share the memory. A new
+  terminal starts empty.
+- **Where**: `~/.hai/sessions/`, one file per terminal, readable only by you
+  (mode 600). Secrets are redacted before anything is written, and stored
+  text is capped (500 characters of output per request), so a file stays a
+  few KB.
+- **How long**: a session idle for `session_timeout_minutes` is forgotten,
+  and its file is removed the next time hai saves a session.
+
+Set `session_enabled: false` to keep nothing between runs.
 
 ## Output Settings
 
