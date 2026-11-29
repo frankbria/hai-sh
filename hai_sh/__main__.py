@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 from hai_sh import __version__, init_hai_directory
 from hai_sh.app_mode import is_app_mode
 from hai_sh.config import (
+    check_context_and_memory,
     load_config,
     ConfigError as ConfigLoadError,
     get_available_provider,
@@ -929,6 +930,9 @@ def main():
             try:
                 config_dict = load_config(config_path=config_path, use_pydantic=False)
                 apply_cli_overrides(config_dict, args.provider, args.model, app_mode=True)
+                # Repair bad context/memory values as the standard CLI does
+                for warning in check_context_and_memory(config_dict):
+                    print(warning, file=sys.stderr)
                 validated_config, _warnings = validate_config_dict(config_dict)
                 return run_app_mode(validated_config, user_query)
             except ConfigLoadError as e:
@@ -947,6 +951,12 @@ def main():
             return 1
 
         apply_cli_overrides(config, args.provider, args.model)
+
+        # Bad context/memory values fall back to their defaults; say so
+        # (not with --suggest-only: the shell binding reads stderr too)
+        for warning in check_context_and_memory(config):
+            if not args.suggest_only:
+                print(warning, file=sys.stderr)
 
         # Once: tell v0.1.4 users who still run llama3.2 that the default moved
         model_flow.maybe_show_old_default_notice(config, args.suggest_only, config_path)

@@ -5,7 +5,6 @@ This module handles creation and setup of the ~/.hai/ directory structure
 for storing configuration files, logs, and cache data.
 """
 
-import os
 import stat
 from pathlib import Path
 from typing import Optional
@@ -93,12 +92,28 @@ providers:
 models:
   licence_policy: "any"
 
-# Context settings
+# Context settings: what hai tells the model about where you are.
+# See CONFIGURATION.md ("Context Settings") for every option.
 context:
   include_history: true
-  history_length: 10
+  history_length: 10              # recent shell commands (0-100)
   include_env_vars: true
   include_git_state: true
+  include_file_listing: true
+  file_listing_max_files: 20
+  include_session_memory: true    # this terminal's recent hai requests
+  include_directory_memory: true  # commands you ran in this project
+  max_context_tokens: 4000        # also limited by the model's window (num_ctx)
+  context_relevance_threshold: 0.3  # word overlap that keeps a source (0-1)
+
+# Memory: what hai remembers between runs (see "Memory Settings").
+memory:
+  enabled: true
+  session_max_interactions: 10    # per terminal
+  session_timeout_minutes: 60     # forget a terminal's requests after this idle
+  directory_max_patterns: 100     # per project, in <project>/.hai/context.json
+  persistent_max_patterns: 500    # across projects, in ~/.hai/preferences.json
+  max_total_size_mb: 10
 
 # Output settings
 output:

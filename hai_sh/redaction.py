@@ -156,6 +156,16 @@ def redact_sensitive_output(output: str) -> str:
         flags=re.IGNORECASE
     )
 
+    # Pattern 17: credentials in a URL of any scheme, including a password
+    # with ':' in it (redis://user:pass@host, amqp://, https://, ...)
+    redacted = re.sub(
+        # (the scheme is bounded to 20 characters so a long run of letters
+        # isn't rescanned from every position)
+        r'\b([a-zA-Z][a-zA-Z0-9+.-]{0,20}://)[^\s:@/]*:[^\s@/]+@',
+        r'\1***USER:PASS_REDACTED***@',
+        redacted
+    )
+
     # Pattern 15: Generic URLs with credentials
     redacted = re.sub(
         r'https?://([^:@\s]+):([^:@\s]+)@',

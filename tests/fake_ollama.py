@@ -24,6 +24,7 @@ class FakeOllama:
         self.pullable: Set[str] = set(pullable or ())
         self.pull_requests = []
         self.generate_requests = []
+        self.generate_payloads = []  # full /api/generate request bodies
         self.answer = {"explanation": "Lists the files.", "command": "ls", "confidence": 90}
         self.fail_pull_midway = False
         self._server: Optional[ThreadingHTTPServer] = None
@@ -119,6 +120,7 @@ class FakeOllama:
                 if self.path == "/api/generate":
                     name = fake.full(body.get("model", ""))
                     fake.generate_requests.append(name)
+                    fake.generate_payloads.append(body)
                     if name not in fake.installed:
                         return self._send({"error": f"model '{body.get('model')}' not found"}, 404)
                     text = json.dumps(fake.answer)

@@ -20,7 +20,8 @@ Not yet published to PyPI.
   too, whatever model it uses. To keep v0.1.4's behaviour, add under
   `providers.ollama`: `format: null`, `temperature: 0.7`, `think: null`.
 - **Run `hai-install-shell` again** (then open a new shell) to get the fixed
-  Ctrl+X Ctrl+H binding below. pip doesn't update the copy in `~/.hai/`.
+  Ctrl+X Ctrl+H binding below, and to let hai see your shell aliases.
+  pip doesn't update the copy in `~/.hai/`.
 - **New configs default to `gemma4:e2b`** (Apache 2.0, a 4.6 GB download).
   It isn't installed by `pip`; hai offers the download the first time you use
   it, or run `hai-model pull gemma4:e2b`.
@@ -78,6 +79,22 @@ Not yet published to PyPI.
   limits in the config schema (`session_max_interactions`,
   `directory_max_patterns`, `persistent_max_patterns`) are now honoured;
   hai read other names before.
+
+- **Shell aliases and session variables in context** (#40): the bash and
+  zsh integrations now pass your aliases to hai (a `hai` wrapper function
+  and the key binding set `HAI_SHELL_ALIASES`), and the prompt shows up to
+  ten (those the request names first), marked as working only in your
+  shell. Session variables such as `VIRTUAL_ENV`, `NODE_ENV` and `EDITOR`
+  are shown too, chosen by `context.env_include`/`env_exclude` glob
+  patterns. Aliases or variables that look like they hold a secret are left
+  out. `context.include_aliases: false` turns aliases off.
+
+- **v0.2 settings are checked and documented** (#52): a `context` or
+  `memory` value of the wrong type or out of range is reported at startup
+  and replaced by its default, and an unknown key there (a typo) is
+  reported. Before, the CLI used whatever it found. New configs from
+  `hai --init` include the context and memory sections, and
+  CONFIGURATION.md documents every context setting.
 
 - **Long context is summarised** (#49): a run of the same command in
   history is one line (`git status (×3)`), the 100 commands before the
