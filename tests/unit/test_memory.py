@@ -678,7 +678,8 @@ class TestSessionPerTerminal:
         old.save_all()
         sessions = tmp_path / ".hai" / "sessions"
         stale = next(sessions.iterdir())
-        os.utime(stale, (time.time() - 25 * 3600, time.time() - 25 * 3600))
+        eight_days = time.time() - 8 * 86400
+        os.utime(stale, (eight_days, eight_days))
 
         current = self._manager(tmp_path, monkeypatch, sid=2)
         current.update_memory("q", "pwd", "", True)
@@ -1010,3 +1011,76 @@ class TestSessionReviewFixes:
     def test_limits_are_kept_in_the_schema_ranges(self, tmp_path, monkeypatch, key, value, attr, expected):
         manager = self._manager(tmp_path, monkeypatch, **{key: value})
         assert getattr(getattr(manager, attr[0]), attr[1]) == expected
+
+
+class TestSessionSecondReview:
+    def _manager(self, tmp_path, monkeypatch, sid=4242, **memory):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("hai_sh.memory.os.getsid", lambda pid: sid)
+        monkeypatch.setattr("hai_sh.memory._process_start_time", lambda pid: "1")
+        manager = MemoryManager({"memory": memory} if memory else None)
+        manager.load_all()
+        return manager
+
+    @pytest.mark.unit
+    def test_long_private_key_output_is_not_stored(self):
+        memory = SessionMemory()
+        key = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + ("A" * 70 + "\n") * 60 + "-----END OPENSSH PRIVATE KEY-----\n"
+        memory.add_interaction("show key", "cat ~/.ssh/id", key, True)
+        assert "A" * 70 not in memory.interactions[0]["result"]
+        assert "PRIVATE KEY" not in memory.interactions[0]["result"] or "REDACTED" in memory.interactions[0]["result"]
+
+    @pytest.mark.unit
+    def test_entries_with_wrong_types_are_skipped_on_load(self, tmp_path, monkeypatch):
+        first = self._manager(tmp_path, monkeypatch)
+        first.record_session_only("ok", "ls")
+        first.session.save()
+        (path,) = (tmp_path / ".hai" / "sessions").iterdir()
+        data = json.loads(path.read_text())
+        data["interactions"].append({"query": None, "command": 5, "timestamp": time.time()})
+        path.write_text(json.dumps(data))
+
+        again = self._manager(tmp_path, monkeypatch)
+
+        assert [i["query"] for i in again.session.interactions] == ["ok"]
+        again.session.format_for_context()  # must not raise
+
+    @pytest.mark.unit
+    def test_a_week_long_timeout_elsewhere_is_respected(self, tmp_path, monkeypatch):
+        a = self._manager(tmp_path, monkeypatch, sid=1, session_timeout_minutes=10080)
+        a.record_session_only("q", "ls")
+        a.session.save()
+        (a_file,) = (tmp_path / ".hai" / "sessions").iterdir()
+        two_days = time.time() - 2 * 86400
+        os.utime(a_file, (two_days, two_days))
+
+        b = self._manager(tmp_path, monkeypatch, sid=2)
+        b.record_session_only("q", "pwd")
+        b.session.save()
+
+        assert a_file.exists()
+
+    @pytest.mark.unit
+    def test_saving_after_the_timeout_does_not_revive_old_history(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch, session_timeout_minutes=30)
+        manager.record_session_only("old", "ls")
+        manager.session.save()
+        later = time.time() + 31 * 60
+        monkeypatch.setattr("hai_sh.memory.time.time", lambda: later)
+        manager.record_session_only("new", "pwd")  # e.g. after a long confirmation wait
+        manager.session.save()
+
+        assert [i["query"] for i in manager.session.interactions] == ["new"]
+
+    @pytest.mark.unit
+    def test_saves_are_serialised_with_a_lock(self, tmp_path, monkeypatch):
+        import fcntl
+
+        manager = self._manager(tmp_path, monkeypatch)
+        calls = []
+        real_flock = fcntl.flock
+        monkeypatch.setattr("hai_sh.memory.fcntl.flock", lambda fd, op: (calls.append(op), real_flock(fd, op)))
+        manager.record_session_only("q", "ls")
+        manager.session.save()
+        assert fcntl.LOCK_EX in calls

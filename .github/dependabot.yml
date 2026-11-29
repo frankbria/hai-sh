@@ -1,5 +1,5 @@
-# Dependabot version updates with supply-chain cooldown stepdown:
-# semver ecosystems wait 7d (minor/patch) / 14d (major); others 14d flat.
+# Dependabot version updates with a 14-day supply-chain cooldown.
+# (github-actions doesn't accept the semver-*-days keys, so it uses default-days only.)
 # Security-advisory updates bypass cooldown (GitHub behavior).
 version: 2
 updates:
@@ -22,9 +22,6 @@ updates:
     open-pull-requests-limit: 0
     cooldown:
       default-days: 14
-      semver-major-days: 14
-      semver-minor-days: 7
-      semver-patch-days: 7
     groups:
       security-updates:
         applies-to: security-updates
