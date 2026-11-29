@@ -8,9 +8,13 @@ This module provides a three-tier memory system for maintaining context:
 - PersistentPreferences: User-wide patterns stored in ~/.hai/preferences.json
 """
 
+import hashlib
+import hmac
 import fcntl
+import fnmatch
 import json
 import os
+import subprocess
 import re
 import tempfile
 import time
@@ -125,6 +129,113 @@ def terminal_session_id() -> str:
     sid = os.getsid(0)
     start = _process_start_time(sid)
     return f"{sid}-{start}" if start else str(sid)
+
+
+DEFAULT_DIRECTORY_MAX_SIZE_KB = 100
+DIRECTORY_MAX_SIZE_KB_LIMIT = 10240  # the schema's maximum
+
+
+def _git_glob(pattern: str) -> str:
+    """A .gitignore pattern as an fnmatch pattern: git's `\\x` escape is `[x]`."""
+    return re.sub(r"\\(.)", lambda m: "[" + m.group(1) + "]" if m.group(1) not in "]^!" else "\\" + m.group(1), pattern)
+
+
+def _read_key(path: Path) -> Optional[bytes]:
+    try:
+        if not path.is_file():  # a FIFO would block
+            return None
+        key = bytes.fromhex(path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return key if len(key) == 32 else None
+
+
+# hai's private files in ~/.hai, for a dotfiles repository rooted at home
+_HAI_DIR_PRIVATE = (
+    "memory.key", ".tmp-key-*", "sessions/", ".sessions.lock", "preferences.json", ".last_cleanup", "cache/",
+)
+
+
+def _ignore_private_files(hai_dir: Path) -> bool:
+    """Create ~/.hai/.gitignore for hai's private files, unless there is one:
+    with home in a dotfiles repository, `git add -A` mustn't pick up the key
+    or the command history (config.yaml stays trackable)."""
+    gitignore = hai_dir / ".gitignore"
+    try:
+        fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    except FileExistsError:
+        # The user's own: add whichever of hai's rules it lacks. Git ignores
+        # a symlinked .gitignore, so then the key can't be protected.
+        if gitignore.is_symlink() or not gitignore.is_file():
+            return False
+        try:
+            content = gitignore.read_text(encoding="utf-8", errors="replace")
+            # Last rule wins, as in git: "memory.key" then "!memory.key" means
+            # it isn't ignored, so it's added again after the negation
+            ignored: dict[str, bool] = {}
+            for line in content.splitlines():
+                rule = line.rstrip("\r").rstrip(" ")  # git trims trailing spaces only, not tabs
+                if not rule or rule.startswith("#"):
+                    continue
+                pattern = rule.lstrip("!").lstrip("/")
+                if pattern.startswith("**/"):
+                    pattern = pattern[3:]
+                for private in _HAI_DIR_PRIVATE:
+                    # "name/" matches only a directory, never a file
+                    if pattern.endswith("/") and not private.endswith("/"):
+                        continue
+                    if fnmatch.fnmatchcase(private.rstrip("/"), _git_glob(pattern.rstrip("/"))):
+                        ignored[private] = not rule.startswith("!")
+            missing = [rule for rule in _HAI_DIR_PRIVATE if not ignored.get(rule)]
+            if missing:
+                with open(gitignore, "a") as f:
+                    f.write(("\n" if content and not content.endswith("\n") else "") + "\n".join(missing) + "\n")
+        except OSError:
+            return False
+        return True
+    except OSError:
+        return False
+    with os.fdopen(fd, "w") as f:
+        f.write("# hai's private files\n" + "\n".join(_HAI_DIR_PRIVATE) + "\n")
+    return True
+
+
+def _memory_key() -> Optional[bytes]:
+    """
+    This user's key for signing project memory files (~/.hai/memory.key,
+    mode 600), created on first use; None if it can't be read or made.
+    """
+    path = Path.home() / ".hai" / "memory.key"
+    key = _read_key(path)
+    if key is not None or path.exists():
+        return key  # an empty or damaged key file isn't used
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not _ignore_private_files(path.parent):
+            return None  # no key it can't keep out of a dotfiles repository
+        # Write the key in full under a temporary name, then link it into
+        # place: another hai never sees a partly written key.
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-key-")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(os.urandom(32).hex())
+            try:
+                os.link(tmp, path)
+            except FileExistsError:  # another hai made one meanwhile
+                pass
+        finally:
+            os.unlink(tmp)
+    except OSError:
+        return None
+    return _read_key(path)
+
+
+def _signature(key: bytes, data: dict[str, Any], root: Optional[Path] = None) -> str:
+    """HMAC of the data and the project root it belongs to, so a signed file
+    copied or linked into another project doesn't validate there."""
+    signed = {"data": data, "root": str(root.resolve()) if root else None}
+    payload = json.dumps(signed, sort_keys=True, separators=(",", ":")).encode()
+    return hmac.new(key, payload, hashlib.sha256).hexdigest()
 
 
 def _write_private_json(path: Path, data: dict[str, Any]) -> None:
@@ -402,82 +513,225 @@ class DirectoryMemory:
         preferences: Project-specific settings
     """
 
-    def __init__(self, max_patterns: int = 100):
+    def __init__(
+        self,
+        max_patterns: int = 100,
+        max_size_kb: int = DEFAULT_DIRECTORY_MAX_SIZE_KB,
+    ):
         """
         Initialize directory memory.
 
         Args:
             max_patterns: Maximum command patterns to store
+            max_size_kb: Largest context.json to write (default: 100 KB);
+                the oldest patterns go first
         """
         self.project_name: Optional[str] = None
         self.patterns: list[str] = []
         self.preferences: dict[str, Any] = {}
         self.last_updated: Optional[float] = None
         self.max_patterns = max_patterns
+        self.max_size_bytes = max_size_kb * 1024
 
     def load(self, directory: Path) -> None:
         """
         Load directory memory from .hai/context.json.
 
+        Only a file this user's hai wrote is used: it carries an HMAC made
+        with ~/.hai/memory.key. A context.json that came with a cloned
+        repository (or was edited) is ignored, so a repository can't put
+        "common commands" into hai's prompt.
+
         Args:
             directory: Directory to load from
         """
-        context_file = directory / ".hai" / "context.json"
-
-        if not context_file.exists():
+        if self.project_name is None:
+            self.project_name = directory.name or None
+        data = self._read_signed(directory)
+        if data is None:
             return
 
+        if isinstance(data.get("project_name"), str):
+            self.project_name = data["project_name"]
+        patterns = data.get("patterns", [])
+        self.patterns = [p for p in patterns if isinstance(p, str)] if isinstance(patterns, list) else []
+        prefs = data.get("preferences", {})
+        self.preferences = prefs if isinstance(prefs, dict) else {}
+        self.last_updated = data.get("last_updated")
+
+    def _read_signed(self, directory: Path) -> Optional[dict[str, Any]]:
+        """The data of .hai/context.json if this user's hai wrote it for this
+        project (valid signature), else None."""
+        context_file = directory / ".hai" / "context.json"
         try:
-            with open(context_file, "r") as f:
-                data = json.load(f)
+            # A link could point at another project's file; a FIFO would hang
+            if context_file.is_symlink() or not context_file.is_file():
+                return None
+            # A file bigger than hai would ever write isn't hai's; don't parse
+            # it (the largest allowed cap, so lowering the cap keeps history)
+            if context_file.stat().st_size > DIRECTORY_MAX_SIZE_KB_LIMIT * 1024 + 1024:
+                return None
+            data = json.loads(context_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        key = _memory_key()
+        signature = data.pop("signature", None)
+        if (
+            key is None
+            or not isinstance(signature, str)
+            or not signature.isascii()
+            or not hmac.compare_digest(signature, _signature(key, data, directory))
+        ):
+            return None
+        return data
 
-            # Guard against non-dict JSON roots
-            if not isinstance(data, dict):
-                return
-
-            self.project_name = data.get("project_name")
-            # Validate/normalize field types
-            patterns = data.get("patterns", [])
-            self.patterns = patterns if isinstance(patterns, list) else []
-            prefs = data.get("preferences", {})
-            self.preferences = prefs if isinstance(prefs, dict) else {}
-            self.last_updated = data.get("last_updated")
-
-        except (json.JSONDecodeError, OSError):
-            # Invalid or unreadable file, use defaults
-            pass
+    @staticmethod
+    def _tracked_by_git(directory: Path, relative: str) -> bool:
+        """True if git tracks the path (in the index, even if deleted)."""
+        try:
+            # The project's own repository and normal index, whatever the
+            # GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE overrides say
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
+            result = subprocess.run(
+                ["git", "ls-files", "--error-unmatch", "--", relative],
+                cwd=directory, capture_output=True, timeout=5, env=env,
+            )
+        except FileNotFoundError:
+            # No git to ask: outside a repository nothing tracks it; inside
+            # one, don't risk overwriting a file that may be tracked
+            return any((p / ".git").exists() for p in [directory, *directory.resolve().parents])
+        except (OSError, subprocess.TimeoutExpired):
+            return True  # can't tell: don't risk overwriting the project's file
+        if result.returncode == 0:
+            return True
+        # 1: not tracked. Otherwise git failed; only "not a repository"
+        # means nothing tracks it, anything else means it can't tell.
+        if result.returncode == 1:
+            return False
+        return b"not a git repository" not in result.stderr
 
     def save(self, directory: Path) -> None:
         """
-        Save directory memory to .hai/context.json.
+        Save directory memory to .hai/context.json, signed, at most
+        max_size_bytes, with a .hai/.gitignore so git leaves it alone.
+        A context.json hai didn't write that git tracks (the project's own)
+        is left alone, and nothing is saved.
 
         Args:
-            directory: Directory to save to
+            directory: Project root to save to
         """
+        key = _memory_key()
+        if key is None:
+            return
+        try:
+            self._save_signed(directory, key)
+        except (OSError, ValueError):
+            # e.g. a directory name that isn't valid UTF-8 can't be signed
+            return
+
+    def _save_signed(self, directory: Path, key: bytes) -> None:
         hai_dir = directory / ".hai"
         try:
+            # A checkout can't point hai's writes elsewhere with a symlink
+            if hai_dir.is_symlink():
+                return
             hai_dir.mkdir(exist_ok=True)
+            context_file = hai_dir / "context.json"
+            if context_file.is_symlink():
+                return
+            # Git mustn't track it: an ignore rule doesn't apply to a tracked
+            # file, so it could be the project's own, or hai's own that was
+            # force-added (then every save would be ready to commit). This
+            # also covers a file deleted locally but still in the index, and
+            # a repository rooted above this project.
+            if self._tracked_by_git(directory, ".hai/context.json"):
+                return
+            if not self._ensure_gitignored(hai_dir / ".gitignore"):
+                return
         except OSError:
             # Can't create directory (permissions or .hai is a file), skip saving
             return
 
-        context_file = hai_dir / "context.json"
-
+        if self.project_name is None:
+            self.project_name = directory.name or None
         self.last_updated = time.time()
 
-        data = {
-            "project_name": self.project_name,
-            "patterns": self.patterns,
-            "preferences": self.preferences,
-            "last_updated": self.last_updated,
-        }
+        while True:
+            data = {
+                "project_name": self.project_name,
+                "patterns": self.patterns,
+                "preferences": self.preferences,
+                "last_updated": self.last_updated,
+            }
+            data["signature"] = _signature(key, dict(data), directory)
+            size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+            if size <= self.max_size_bytes or not self.patterns:
+                break
+            if len(self.patterns) > 1 and self._too_big_alone(self.patterns[-1], key, directory):
+                self.patterns = self.patterns[:-1]  # the newest can't fit anyway
+            else:
+                self.patterns = self.patterns[1:]  # oldest first
 
         try:
-            with open(context_file, "w") as f:
-                json.dump(data, f, indent=2)
-        except OSError:
-            # Can't write, ignore
+            _write_private_json(hai_dir / "context.json", data)
+        except (OSError, ValueError):
+            # Can't write (or a name that isn't valid text): ignore
             pass
+
+    def _too_big_alone(self, pattern: str, key: bytes, directory: Path) -> bool:
+        """Whether a file holding only this one pattern would exceed the cap."""
+        data = {"project_name": self.project_name, "patterns": [pattern],
+                "preferences": self.preferences, "last_updated": self.last_updated}
+        data["signature"] = _signature(key, dict(data), directory)
+        return len(json.dumps(data, ensure_ascii=False).encode("utf-8")) > self.max_size_bytes
+
+    @staticmethod
+    def _ensure_gitignored(gitignore: Path) -> bool:
+        """
+        Make .hai/.gitignore keep context.json out of git: create it with "*",
+        or add "context.json" to one the project already has. False if that
+        can't be done safely (a symlink, say), and then nothing is saved.
+        """
+        if gitignore.is_symlink() or (gitignore.exists() and not gitignore.is_file()):
+            return False  # a link, a FIFO (opening it would hang), a directory
+        try:
+            fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        except FileExistsError:
+            try:
+                content = gitignore.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return False
+            # Git uses the last rule that matches, so a later "!context.json"
+            # undoes an earlier "*".
+            ignored = False
+            for line in content.splitlines():
+                # Git ignores trailing spaces, not leading ones
+                rule = line.rstrip("\r").rstrip(" ")  # git trims trailing spaces only, not tabs
+                if not rule or rule.startswith("#"):
+                    continue
+                negated = rule.startswith("!")
+                pattern = rule.lstrip("!").lstrip("/")
+                if pattern.startswith("**/"):
+                    pattern = pattern[3:]
+                if "/" in pattern.rstrip("/"):
+                    # A rule with a path: hai doesn't evaluate it. A negation
+                    # may un-ignore the file, so assume it does; a positive
+                    # rule isn't relied on.
+                    if negated and fnmatch.fnmatchcase("context.json", _git_glob(pattern.rsplit("/", 1)[-1])):
+                        ignored = False
+                    continue
+                if fnmatch.fnmatchcase("context.json", _git_glob(pattern)):
+                    ignored = not negated
+            if not ignored:
+                with open(gitignore, "a") as f:
+                    f.write(("\n" if content and not content.endswith("\n") else "") + "context.json\n")
+            return True
+        with os.fdopen(fd, "w") as f:
+            f.write("*\n")  # keeps hai's files out of `git status` and commits
+        return True
 
     def add_pattern(self, command: str) -> None:
         """
@@ -486,6 +740,16 @@ class DirectoryMemory:
         Args:
             command: Command pattern to add
         """
+        # The file sits in the project and reaches the prompt: nothing the
+        # shell-history filter would reject (mysql -p..., -u user:pass, ...)
+        from hai_sh.context import _is_sensitive_command
+
+        text = command[:MAX_REDACTED_RESULT_CHARS] if command else ""
+        if not text or _is_sensitive_command(text) or _SECRET_ASSIGNMENT.search(text):
+            return
+        command = _stored_text(command[:MAX_REDACTED_RESULT_CHARS], MAX_STORED_COMMAND_CHARS)
+        if not command:
+            return
         # Avoid duplicates
         if command not in self.patterns:
             self.patterns.append(command)
@@ -525,10 +789,16 @@ class DirectoryMemory:
             Path: Project root directory, or None if not found
         """
         current = start_dir.resolve()
+        try:
+            home = Path.home().resolve()
+        except (OSError, RuntimeError):
+            home = None
 
         # Limit search depth
         for _ in range(20):
-            if (current / ".git").exists() or (current / ".hai").exists():
+            # Home isn't a project (not even with a dotfiles .git): its .hai
+            # is hai's own config directory
+            if current != home and ((current / ".git").exists() or (current / ".hai").is_dir()):
                 return current
 
             parent = current.parent
@@ -772,6 +1042,7 @@ class MemoryManager:
 
         self.enabled = memory_config.get("enabled", True)
         self.session_enabled = memory_config.get("session_enabled", True)
+        self.directory_enabled = memory_config.get("directory_enabled", True)
 
         def setting(name: str, old_name: Optional[str], default: int, low: int, high: int) -> int:
             # A name this class used to read can only come from the user's
@@ -795,7 +1066,10 @@ class MemoryManager:
             ),
         )
         self.directory = DirectoryMemory(
-            max_patterns=setting("directory_max_patterns", "directory_pattern_limit", 100, 10, 500)
+            max_patterns=setting("directory_max_patterns", "directory_pattern_limit", 100, 10, 500),
+            max_size_kb=setting(
+                "directory_max_size_kb", None, DEFAULT_DIRECTORY_MAX_SIZE_KB, 1, 10240
+            ),
         )
         self.preferences = PersistentPreferences(
             max_patterns=setting("persistent_max_patterns", "preferences_pattern_limit", 500, 50, 2000)
@@ -820,11 +1094,13 @@ class MemoryManager:
         try:
             cwd = Path.cwd()
             project_root = self.directory.find_project_root(cwd)
-            if project_root:
+            if project_root and self.directory_enabled:
                 self._working_dir = project_root
                 self.directory.load(project_root)
             else:
-                self._working_dir = cwd
+                # Not in a project: no directory memory, and no .hai/ left
+                # behind in whatever directory hai ran in
+                self._working_dir = None
         except OSError:
             pass
 
@@ -893,7 +1169,7 @@ class MemoryManager:
             self.session.add_interaction(query, command, result, success)
 
         # Update directory patterns (only successful commands)
-        if success:
+        if success and self.directory_enabled:
             self.directory.add_pattern(command)
 
         # Update preferences

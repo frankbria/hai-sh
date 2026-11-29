@@ -80,6 +80,17 @@ Not yet published to PyPI.
   `directory_max_patterns`, `persistent_max_patterns`) are now honoured;
   hai read other names before.
 
+- **Project memory is safer and stays in the project** (#44):
+  `.hai/context.json` is written only at a project root (`.git`, or a
+  `.hai` directory), named after it, and never into whatever directory hai
+  ran in or into `~/.hai`. `.hai/.gitignore` keeps it out of git. The file
+  is signed with a per-user key (`~/.hai/memory.key`), so one that came with
+  a cloned repository is ignored instead of feeding its "common commands"
+  to the model. Commands are redacted before they're stored, and the file
+  is capped at `memory.directory_max_size_kb` (default 100). Project memory
+  written by earlier versions is unsigned, so it's ignored once and then
+  rebuilt.
+
 - **Context is collected side by side, with a time limit** (#50): git
   state, the file listing, history and environment are collected in
   parallel, and a source that isn't back within
