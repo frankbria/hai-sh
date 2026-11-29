@@ -1011,7 +1011,8 @@ class TestSessionReviewFixes:
         ],
     )
     def test_limits_are_kept_in_the_schema_ranges(self, tmp_path, monkeypatch, key, value, attr, expected):
-        manager = self._manager(tmp_path, monkeypatch, **{key: value})
+        # The longest retention, so the timeout isn't held to the default 24 h
+        manager = self._manager(tmp_path, monkeypatch, session_retention_hours=720, **{key: value})
         assert getattr(getattr(manager, attr[0]), attr[1]) == expected
 
 
@@ -1050,14 +1051,16 @@ class TestSessionSecondReview:
 
     @pytest.mark.unit
     def test_a_week_long_timeout_elsewhere_is_respected(self, tmp_path, monkeypatch):
-        a = self._manager(tmp_path, monkeypatch, sid=1, session_timeout_minutes=10080)
+        # Retention is user-wide (one config), so both terminals have it
+        a = self._manager(tmp_path, monkeypatch, sid=1, session_timeout_minutes=10080,
+                          session_retention_hours=168)
         a.record_session_only("q", "ls")
         a.session.save()
         (a_file,) = (tmp_path / ".hai" / "sessions").iterdir()
         two_days = time.time() - 2 * 86400
         os.utime(a_file, (two_days, two_days))
 
-        b = self._manager(tmp_path, monkeypatch, sid=2)
+        b = self._manager(tmp_path, monkeypatch, sid=2, session_retention_hours=168)
         b.record_session_only("q", "pwd")
         b.session.save()
 
@@ -1191,6 +1194,95 @@ def test_project_memory_skips_inline_basic_auth_commands():
     memory.add_pattern("curl -u alice:" + "open" + "sesame42 https://x")
     memory.add_pattern("pytest -x")
     assert memory.patterns == ["pytest -x"]
+# ============================================================================
+# Memory management: retention, size cap, cleanup interval, stats (#46)
+# ============================================================================
+
+
+class TestMemoryManagement:
+    def _manager(self, tmp_path, monkeypatch, sid=4242, **memory):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("hai_sh.memory.os.getsid", lambda pid: sid)
+        monkeypatch.setattr("hai_sh.memory._process_start_time", lambda pid: "1")
+        manager = MemoryManager({"memory": memory} if memory else None)
+        manager.load_all()
+        return manager
+
+    def _old_session(self, tmp_path, name, hours_old, size=100):
+        sessions = tmp_path / ".hai" / "sessions"
+        sessions.mkdir(parents=True, exist_ok=True)
+        path = sessions / f"{name}.json"
+        path.write_text(json.dumps({"last_used": time.time(), "interactions": []}) + " " * size)
+        t = time.time() - hours_old * 3600
+        os.utime(path, (t, t))
+        return path
+
+    @pytest.mark.unit
+    def test_sessions_older_than_24h_are_removed(self, tmp_path, monkeypatch):
+        old = self._old_session(tmp_path, "old", 25)
+        recent = self._old_session(tmp_path, "recent", 2)
+        manager = self._manager(tmp_path, monkeypatch)
+        manager.record_session_only("q", "ls")
+        manager.session.save()
+        assert not old.exists() and recent.exists()
+
+    @pytest.mark.unit
+    def test_retention_is_configurable(self, tmp_path, monkeypatch):
+        kept = self._old_session(tmp_path, "kept", 25)
+        manager = self._manager(tmp_path, monkeypatch, session_retention_hours=48)
+        manager.record_session_only("q", "ls")
+        manager.session.save()
+        assert kept.exists()
+
+    @pytest.mark.unit
+    def test_session_timeout_never_outlives_retention(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch, session_timeout_minutes=10080, session_retention_hours=24)
+        assert manager.session.timeout_minutes == 24 * 60
+
+    @pytest.mark.unit
+    def test_size_cap_removes_the_oldest_sessions_first(self, tmp_path, monkeypatch):
+        oldest = self._old_session(tmp_path, "oldest", 5, size=600_000)
+        middle = self._old_session(tmp_path, "middle", 3, size=600_000)
+        newest = self._old_session(tmp_path, "newest", 1, size=600_000)
+        manager = self._manager(tmp_path, monkeypatch, max_total_size_mb=1)
+        manager.cleanup_old_memory()
+        assert not oldest.exists() and not middle.exists()
+        assert newest.exists()
+
+    @pytest.mark.unit
+    def test_size_cap_trims_preferences_when_sessions_are_not_enough(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch, max_total_size_mb=1, persistent_max_patterns=2000)
+        for i in range(2000):
+            manager.preferences.command_patterns[f"echo {'x' * 600} {i}"] = i
+        manager.preferences.save()
+        manager.cleanup_old_memory()
+        assert (tmp_path / ".hai" / "preferences.json").stat().st_size <= 1024 * 1024
+        assert "echo " + "x" * 600 + " 1999" in manager.preferences.command_patterns
+
+    @pytest.mark.unit
+    def test_cleanup_runs_at_most_once_per_interval(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch, cleanup_interval_hours=24)
+        calls = []
+        monkeypatch.setattr(manager, "cleanup_old_memory", lambda: calls.append(1))
+        manager.save_all()
+        manager.save_all()
+        assert calls == [1]
+
+    @pytest.mark.unit
+    def test_memory_stats_report_disk_usage(self, tmp_path, monkeypatch):
+        self._old_session(tmp_path, "other", 1, size=1000)
+        manager = self._manager(tmp_path, monkeypatch)
+        manager.update_memory("q", "ls", "", True)
+        manager.save_all()
+        stats = manager.get_memory_stats()
+        assert stats["session_files"] == 2
+        assert stats["disk_bytes"]["sessions"] > 1000
+        assert stats["disk_bytes"]["preferences"] > 0
+        assert stats["disk_bytes"]["total"] == sum(
+            v for k, v in stats["disk_bytes"].items() if k != "total"
+        )
+        assert stats["limit_bytes"] == 10 * 1024 * 1024
 
 
 class TestProjectMemoryHardening:
