@@ -227,6 +227,18 @@ class ContextConfig(BaseModel):
         ge=0,
         le=100,
     )
+    history_summary_window: int = Field(
+        default=100,
+        description="Older commands summarised by program in an 'Earlier' line (0 = off)",
+        ge=0,
+        le=1000,
+    )
+    summary_top: int = Field(
+        default=5,
+        description="How many programs or file kinds a summary line names",
+        ge=1,
+        le=20,
+    )
     include_env_vars: bool = Field(
         default=True,
         description="Include environment variables",

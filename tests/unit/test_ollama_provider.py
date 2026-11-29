@@ -576,7 +576,7 @@ def test_generate_system_prompt_overrides_default(mock_post):
 @pytest.mark.unit
 @patch("hai_sh.providers.ollama.requests.post")
 def test_generate_system_prompt_with_context(mock_post):
-    """Test system_prompt is combined with context."""
+    """A system prompt is used as is: hai builds it with the context already in it."""
     provider = OllamaProvider({})
 
     system_prompt = "You are a JSON command generator."
@@ -599,8 +599,8 @@ def test_generate_system_prompt_with_context(mock_post):
     prompt = request_data["prompt"]
 
     assert "JSON command generator" in prompt
-    assert "/home/user/project" in prompt
-    assert "main" in prompt
+    # Not appended again (it was, twice over, before #53)
+    assert "/home/user/project" not in prompt
 
 
 @pytest.mark.unit
@@ -686,7 +686,8 @@ def test_build_payload_think_system_field_options_keep_alive():
     payload = provider.build_payload("find logs", {"cwd": "/tmp"}, "SYS")
     assert payload["think"] is False
     assert payload["system"] == "SYS"
-    assert payload["prompt"] == "Current directory: /tmp\n\nfind logs"
+    # The system prompt carries the context, so the prompt is just the request.
+    assert payload["prompt"] == "find logs"
     assert payload["options"] == {"temperature": 0, "seed": 7, "num_ctx": 4096}
     assert payload["keep_alive"] == "10m"
 

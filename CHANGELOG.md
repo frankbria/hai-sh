@@ -89,6 +89,14 @@ Not yet published to PyPI.
   patterns. Aliases or variables that look like they hold a secret are left
   out. `context.include_aliases: false` turns aliases off.
 
+- **Long context is summarised** (#49): a run of the same command in
+  history is one line (`git status (×3)`), the 100 commands before the
+  newest ones are summed up by program
+  (`Earlier (100 commands): git 34, pytest 12, ...`), and a cut file listing
+  says what it left out (`… not shown: 230 entries (180 .js, 40 .md, ...)`).
+  `context.history_summary_window` (0 turns it off) and
+  `context.summary_top` set the size.
+
 - **The prompt fits the model's context window** (#48): the context budget is
   what's left of the window after hai's instructions, the request, the reply
   (`num_predict`/`max_tokens`) and a 5% margin, capped by
@@ -121,6 +129,12 @@ Not yet published to PyPI.
   from one `git status --porcelain=v2 --branch` call instead of three.
 
 ### Fixed
+
+- **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
+  appended their own context lines after hai's system prompt, which already
+  holds the context, so the model saw the directory twice and a bogus
+  "Git branch: unknown". A system prompt is now used as is. A memory store
+  that fails to read is skipped instead of failing the whole request.
 
 - **Shell history context** (#39): bash `HISTTIMEFORMAT` timestamp lines
   (`#1700000000`) are no longer sent as commands; a multi-line zsh command is
