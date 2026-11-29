@@ -76,6 +76,14 @@ Not yet published to PyPI.
   characters each, rounded up. `hai --debug` shows the budget and what was
   trimmed; a window too small for hai's own instructions prints a warning.
 
+- **Context follows what the request needs** (#47): hai reads the request
+  for signs of what it's about (git words, file words and patterns like
+  `*.py`, "again"/"last" for history, env words) and keeps those sources,
+  plus any whose content shares the request's words. A request that points
+  nowhere ("what time is it") now keeps all context for the budget to trim;
+  before, word overlap alone at a 0.3 threshold dropped nearly everything.
+  Stopwords no longer count as overlap. `hai --debug` shows the decision.
+
 ### Fixed
 
 - The Ctrl+X Ctrl+H binding failed on every query when gum isn't installed:
