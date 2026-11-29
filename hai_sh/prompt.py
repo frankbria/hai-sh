@@ -1039,6 +1039,18 @@ def budget_warnings(report: dict[str, Any], debug: bool = False) -> list[str]:
             f" (window {report.get('window')}, reply {report.get('reply_reserve')},"
             f" instructions {report.get('overhead_tokens')}, request {report.get('query_tokens')})"
         )
+        relevance = report.get("relevance")
+        if relevance:
+            if relevance.get("unsure"):
+                line = "Debug: relevance: no clear need in the request, keeping all context"
+                if relevance.get("dropped"):
+                    line += f" but unrelated saved memory ({', '.join(relevance['dropped'])})"
+                lines.append(line)
+            else:
+                line = f"Debug: relevance: request needs: {', '.join(relevance.get('needs', []))}"
+                if relevance.get("dropped"):
+                    line += f"; dropped: {', '.join(relevance['dropped'])}"
+                lines.append(line)
         if report.get("truncated"):
             lines.append(f"Debug: context truncated to fit: {', '.join(report['truncated'])}")
         if report.get("dropped"):
@@ -1046,11 +1058,92 @@ def budget_warnings(report: dict[str, Any], debug: bool = False) -> list[str]:
     return lines
 
 
+# Words that say nothing about which context a request needs.
+_RELEVANCE_STOPWORDS = frozenset("""
+    a an the and or but if of in on at to for from by with into onto over
+    is are was were be been am do does did done have has had can could will
+    would should shall may might must i me my mine we us our you your it its
+    this that these those there here what which who whom whose when where why
+    how all any some each every no not please want need show tell give get
+    make let just now then than so very
+""".split())
+
+# Words showing that a request needs a context source.
+QUERY_INTENTS: dict[str, frozenset] = {
+    "git": frozenset("""
+        git branch branches commit commits committed push pull fetch merge
+        rebase stash stashes diff checkout switch repo repository staged
+        unstaged untracked tag tags remote upstream origin blame changes
+        changed modified conflict conflicts revert reset
+    """.split()),
+    "files": frozenset("""
+        file files folder folders directory directories dir dirs ls list find
+        delete remove rm move mv copy cp rename size sizes largest biggest
+        smallest newest oldest open edit cat read count lines grep search
+        zip unzip tar extract compress archive chmod permissions empty
+        hidden contents
+    """.split()),
+    "shell_history": frozenset("""
+        again last previous earlier before repeat redo undo rerun history
+        same
+    """.split()),
+    "env": frozenset("""
+        env environment variable variables path shell user username home
+        version versions installed hostname
+    """.split()),
+}
+
+# Context parts that follow another source's need.
+_INTENT_FOR_PART = {
+    "git_enhanced": "git",
+    "memory_session": "shell_history",
+    "memory_dir": "shell_history",
+    "memory_prefs": "shell_history",
+}
+
+# Saved memory that an unsure request gets only when it shares words with it
+_ONLY_WHEN_RELEVANT = frozenset({"memory_dir", "memory_prefs"})
+
+# A file pattern or extension in the request (*.py, .log) means files.
+_FILE_PATTERN = re.compile(r"(?:^|\s)(?:\*|\w*)\.[A-Za-z0-9]{1,5}\b")
+
+
+def _relevance_words(text: str) -> set[str]:
+    """Words for overlap: plain words plus dotted/pathy ones (app.py, src/x)."""
+    words = set(re.findall(r"\w+", text))
+    # Whitespace-separated tokens with a separator inside, found without a
+    # regex that would backtrack over a long word
+    for token in text.split():
+        token = token.strip(".,;:!?\"'()[]{}<>")
+        if re.search(r"\w[./-]\w", token):
+            words.add(token)
+    return {w for w in words if w not in _RELEVANCE_STOPWORDS}
+
+
+def analyze_query(query: str) -> set[str]:
+    """
+    Which context sources a request needs, from the words it uses.
+
+    Returns:
+        set: Source names from QUERY_INTENTS ('git', 'files',
+            'shell_history', 'env'); empty when nothing in the request
+            points to a source, meaning hai can't tell and keeps everything
+    """
+    if not query:
+        return set()
+    words = set(re.findall(r"[a-z]+", query.lower()))
+    needs = {source for source, intent in QUERY_INTENTS.items() if words & intent}
+    if _FILE_PATTERN.search(query):
+        needs.add("files")
+    return needs
+
+
 def _calculate_relevance(context: str, query: str) -> float:
     """
     Calculate relevance score between context and query.
 
-    Uses simple word overlap and domain keyword matching.
+    The share of the query's words (stopwords left out) that appear in the
+    context, plus a small boost for shared domain keywords.
 
     Args:
         context: Context text
@@ -1062,23 +1155,16 @@ def _calculate_relevance(context: str, query: str) -> float:
     if not context or not query:
         return 0.0
 
-    # Normalize to lowercase
-    context_lower = context.lower()
-    query_lower = query.lower()
-
-    # Extract words (alphanumeric sequences)
-    context_words = set(re.findall(r'\b\w+\b', context_lower))
-    query_words = set(re.findall(r'\b\w+\b', query_lower))
+    context_words = _relevance_words(context.lower())
+    query_words = _relevance_words(query.lower())
 
     if not query_words:
         return 0.0
 
-    # Calculate word overlap
     overlap = len(context_words & query_words)
     if overlap == 0:
         return 0.0
 
-    # Base relevance from overlap
     relevance = overlap / len(query_words)
 
     # Boost for domain-specific keywords
@@ -1094,6 +1180,51 @@ def _calculate_relevance(context: str, query: str) -> float:
         relevance = min(1.0, relevance + 0.1 * domain_overlap)
 
     return min(1.0, relevance)
+
+
+def select_relevant_parts(
+    context_parts: dict[str, str],
+    query: str,
+    threshold: float,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """
+    Keep the context sources the request needs.
+
+    A source is kept if the request's words point to it (analyze_query) or
+    if enough of the request's words appear in it (_calculate_relevance at or
+    above threshold). When the request points nowhere, hai can't tell what
+    matters, so every source is kept and the token budget decides. The
+    current directory is always kept.
+
+    Returns:
+        tuple: (selected parts, info) where info has 'unsure' (bool),
+            'needs' (sorted source names) and 'dropped' (part names)
+    """
+    needs = analyze_query(query)
+    info: dict[str, Any] = {"unsure": not needs, "needs": sorted(needs), "dropped": []}
+    if threshold <= 0 or not query:
+        return dict(context_parts), info
+    if not needs:
+        # Unsure: keep everything about where the user is and what they just
+        # did. Saved project commands and preferences only come along if the
+        # request shares words with them.
+        selected = {}
+        for key, content in context_parts.items():
+            if key in _ONLY_WHEN_RELEVANT and _calculate_relevance(content, query) < threshold:
+                info["dropped"].append(key)
+            else:
+                selected[key] = content
+        return selected, info
+
+    selected = {}
+    for key, content in context_parts.items():
+        if key == "cwd" or _INTENT_FOR_PART.get(key, key) in needs:
+            selected[key] = content
+        elif _calculate_relevance(content, query) >= threshold:
+            selected[key] = content
+        else:
+            info["dropped"].append(key)
+    return selected, info
 
 
 def _budget_context(
@@ -1147,7 +1278,12 @@ def _budget_context(
                 # Cut at a line boundary, leaving room for the "\n..." marker;
                 # whatever the cut leaves unused stays available.
                 max_chars = remaining_tokens * CHARS_PER_TOKEN - 4
-                cut = content[:max_chars].rsplit("\n", 1)[0] + "\n..."
+                # (+1: a newline right at the limit still ends a whole line)
+                if "\n" not in content[:max_chars + 1]:
+                    # Not even the first line fits; half a line isn't context
+                    dropped.append(key)
+                    continue
+                cut = content[:max_chars + 1].rsplit("\n", 1)[0] + "\n..."
                 # The cut assumes ASCII; text with non-ASCII characters costs
                 # more, so drop lines until it fits.
                 while _estimate_tokens(cut) > remaining_tokens and "\n" in cut[:-4]:
@@ -1298,16 +1434,10 @@ def collect_context(
             if dir_ctx:
                 context_parts["memory_dir"] = dir_ctx
 
-    # Apply relevance filtering (skip cwd - always included)
-    if relevance_threshold > 0 and query:
-        filtered_parts = {"cwd": context_parts.get("cwd", "")}
-        for key, content in context_parts.items():
-            if key == "cwd":
-                continue
-            relevance = _calculate_relevance(content, query)
-            if relevance >= relevance_threshold:
-                filtered_parts[key] = content
-        context_parts = filtered_parts
+    # Keep the sources the request needs (all of them when unsure)
+    context_parts, relevance = select_relevant_parts(context_parts, query, relevance_threshold)
+    if report is not None:
+        report["relevance"] = relevance
 
     # Budget context: what fits beside the system prompt, query and reply
     budget = compute_context_budget(config, query)
