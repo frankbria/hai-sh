@@ -1096,7 +1096,7 @@ QUERY_INTENTS: dict[str, frozenset] = {
     """.split()),
     "env": frozenset("""
         env environment variable variables path shell user username home
-        version versions installed hostname
+        version versions installed hostname alias aliases virtualenv venv
     """.split()),
 }
 
@@ -1437,11 +1437,27 @@ def collect_context(
     from hai_sh import context as ctx
 
     def collect_git() -> str:
-        git_context = ctx.get_git_context_enhanced()
+        from hai_sh.context_cache import ContextCache, cache_key, git_fingerprint
+
+        # Reused between runs while git's state is unchanged (#51)
+        cwd_now = os.getcwd()
+        cache = ContextCache(ttl_seconds=context_config.get("cache_ttl_seconds", 30))
+        git_context = cache.get_or_compute(
+            "git", cache_key(cwd_now), git_fingerprint(cwd_now), ctx.get_git_context_enhanced
+        )
         return ctx.format_git_context_enhanced(git_context) if git_context.get("is_git_repo") else ""
 
     def collect_env() -> str:
-        return ctx.format_env_context(ctx.get_env_context())
+        # Environment, with the shell session: variables and aliases (#40)
+        session = ctx.format_shell_session(
+            ctx.get_session_env_vars(
+                include=context_config.get("env_include"),
+                exclude=context_config.get("env_exclude"),
+            ),
+            ctx.get_shell_aliases() if context_config.get("include_aliases", True) else {},
+            query=query,
+        )
+        return "\n".join(p for p in (ctx.format_env_context(ctx.get_env_context()), session) if p)
 
     def collect_files() -> str:
         return ctx.format_file_listing_context(ctx.get_file_listing_context(

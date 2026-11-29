@@ -20,7 +20,8 @@ Not yet published to PyPI.
   too, whatever model it uses. To keep v0.1.4's behaviour, add under
   `providers.ollama`: `format: null`, `temperature: 0.7`, `think: null`.
 - **Run `hai-install-shell` again** (then open a new shell) to get the fixed
-  Ctrl+X Ctrl+H binding below. pip doesn't update the copy in `~/.hai/`.
+  Ctrl+X Ctrl+H binding below, and to let hai see your shell aliases.
+  pip doesn't update the copy in `~/.hai/`.
 - **New configs default to `gemma4:e2b`** (Apache 2.0, a 4.6 GB download).
   It isn't installed by `pip`; hai offers the download the first time you use
   it, or run `hai-model pull gemma4:e2b`.
@@ -86,6 +87,23 @@ Not yet published to PyPI.
   holding up the request (a 1 s git call now costs 0.3–0.5 s, not 1 s).
   `context.parallel_collection: false` goes back to one after another.
 
+- **Git context is cached between runs** (#51): asking several things in a
+  row in the same directory reuses the git context for up to
+  `context.cache_ttl_seconds` (default 30), unless HEAD, the index, a stash
+  or the directory changed. Collecting it went from ~7 ms to ~0.5 ms on
+  Linux, and saves more on macOS, where each git process costs ~10 ms. hai
+  now runs git with `--no-optional-locks`, so `git status` never rewrites
+  your index.
+
+- **Shell aliases and session variables in context** (#40): the bash and
+  zsh integrations now pass your aliases to hai (a `hai` wrapper function
+  and the key binding set `HAI_SHELL_ALIASES`), and the prompt shows up to
+  ten (those the request names first), marked as working only in your
+  shell. Session variables such as `VIRTUAL_ENV`, `NODE_ENV` and `EDITOR`
+  are shown too, chosen by `context.env_include`/`env_exclude` glob
+  patterns. Aliases or variables that look like they hold a secret are left
+  out. `context.include_aliases: false` turns aliases off.
+
 - **v0.2 settings are checked and documented** (#52): a `context` or
   `memory` value of the wrong type or out of range is reported at startup
   and replaced by its default, and an unknown key there (a typo) is
@@ -131,6 +149,12 @@ Not yet published to PyPI.
   "+N more") and the newest three stashes with their descriptions. Paths with
   spaces, quotes or renames are exact, and dirty files and ahead/behind come
   from one `git status --porcelain=v2 --branch` call instead of three.
+
+- **hai starts 10× faster** (#56): `hai --version` took ~0.9 s (as in
+  v0.1.4), mostly importing the OpenAI and Anthropic SDKs, pydantic and rich
+  even on Ollama. They now load when used, and `hai --version` takes
+  ~0.09 s. Performance tests hold startup, context collection (<100 ms) and
+  memory operations (<20 ms) to their budgets.
 
 ### Fixed
 

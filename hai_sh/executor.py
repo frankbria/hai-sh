@@ -7,7 +7,6 @@ shell context with proper error handling, timeout support, and safety checks.
 
 import os
 import subprocess
-import sys
 from typing import Optional, Tuple
 
 # Default timeout for command execution (30 seconds)
@@ -70,6 +69,19 @@ class ExecutionResult:
         )
 
 
+
+# Passed by the shell integration for hai itself (the user's aliases); the
+# commands hai runs don't need it, and it may hold what the prompt filtered.
+_HAI_ONLY_ENV = ("HAI_SHELL_ALIASES",)
+
+
+def _command_env() -> dict:
+    """The environment for commands hai runs: hai's own, minus hai-only values."""
+    env = os.environ.copy()
+    for name in _HAI_ONLY_ENV:
+        env.pop(name, None)
+    return env
+
 def execute_command(
     command: str,
     timeout: Optional[int] = DEFAULT_TIMEOUT,
@@ -118,7 +130,7 @@ def execute_command(
 
     # Use current environment if not specified
     if env is None:
-        env = os.environ.copy()
+        env = _command_env()
 
     try:
         # Execute the command
@@ -382,7 +394,7 @@ def execute_pipeline(
 
     results = []
     current_cwd = cwd or os.getcwd()
-    current_env = env or os.environ.copy()
+    current_env = env or _command_env()
 
     for command in commands:
         result = execute_command(
