@@ -158,6 +158,10 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- `hai-model pull` crashed on a malformed progress update from Ollama (an
+  infinite, NaN, negative or huge count) (#96). The progress fraction is now
+  clamped to 0–100% or treated as unknown, and the download continues.
+
 - `hai --app-mode` failed with "Extra inputs are not permitted" whenever the
   config produced a warning (for example a provider without an API key):
   the warnings were left in the config passed to validation (#92). They're

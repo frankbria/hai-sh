@@ -494,3 +494,42 @@ def test_yaml_error_never_prints_the_files_text(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "Cannot read config" in err and "(line 4, column 1)" in err
     assert "sk-secret-value-123" not in err
+
+
+# Malformed progress values from Ollama (#96)
+
+import io as _io
+import math as _math
+
+import pytest as _pytest
+
+from hai_sh import model_cli as _mc
+from hai_sh import models as _m
+
+
+@_pytest.mark.parametrize(
+    "completed, total",
+    [(_math.inf, 10), (_math.nan, 10), (-5, 10), (10, -5), (10**400, 1), (1, 10**400), (5, 0), (_math.inf, _math.inf)],
+)
+def test_fraction_is_none_or_in_range_for_bad_values(completed, total):
+    frac = _m.PullProgress("pulling x", completed, total).fraction
+    assert frac is None or 0.0 <= frac <= 1.0
+
+
+def test_fraction_clamps_overshoot():
+    assert _m.PullProgress("pulling x", 15, 10).fraction == 1.0
+
+
+@_pytest.mark.parametrize("tty", [True, False])
+@_pytest.mark.parametrize("completed", [_math.inf, _math.nan, -1, 10**400])
+def test_printers_never_raise_on_bad_progress(tty, completed):
+    class Stream(_io.StringIO):
+        def isatty(self):
+            return tty
+
+    stream = Stream()
+    show, done = _mc._progress_printer("gemma4:e2b", stream)
+    show(_m.PullProgress("pulling abc", completed, 100))
+    show(_m.PullProgress("pulling abc", 50, 100))
+    done()
+    assert "50" in stream.getvalue()
