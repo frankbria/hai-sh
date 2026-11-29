@@ -1374,6 +1374,10 @@ def _is_sensitive_command(command: str) -> bool:
     ):
         return True
 
+    # redis-cli takes its password with -a / --pass
+    if re.search(r"\bredis-cli\b", command) and re.search(r"(?:^|\s)(?:-a|--pass)(?:\s+|=)\S", command):
+        return True
+
     # Anything the output redactor would hide (API keys, GitHub tokens,
     # user:pass@ URLs, JWTs, ...) must not reach the LLM through history either.
     from hai_sh.redaction import redact_sensitive_output

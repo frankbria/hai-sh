@@ -832,8 +832,7 @@ it holds a secret are left out.
 Session variables (`Session: VIRTUAL_ENV=..., EDITOR=...`) come from
 `env_include` (glob patterns; by default `VIRTUAL_ENV`, `CONDA_DEFAULT_ENV`,
 `PYENV_VERSION`, `NODE_ENV`, `NVM_BIN`, `GOPATH`, `JAVA_HOME`, `EDITOR`,
-`VISUAL`, `PAGER`, `LANG`, `TERM`, `TMUX`, `SSH_CONNECTION`, `KUBECONFIG`,
-`DOCKER_HOST`) minus `env_exclude`. Variables that look sensitive (keys,
+`VISUAL`, `PAGER`, `LANG`, `TERM`, `TMUX`, `KUBECONFIG`, `DOCKER_HOST`) minus `env_exclude`. Variables that look sensitive (keys,
 tokens, passwords, cloud credentials) are never shown, whatever the
 patterns say. Values are cut to 100 characters and redacted.
 

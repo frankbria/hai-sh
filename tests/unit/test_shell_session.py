@@ -160,3 +160,22 @@ def test_multi_line_alias_value_is_kept():
 def test_ssh_connection_is_not_a_default_session_variable(monkeypatch):
     monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 5000 10.0.0.2 22")
     assert "SSH_CONNECTION" not in get_session_env_vars()
+
+
+@pytest.mark.unit
+def test_commands_hai_runs_do_not_inherit_the_alias_list(monkeypatch):
+    from hai_sh.executor import execute_command
+
+    monkeypatch.setenv("HAI_SHELL_ALIASES", "alias x='secret stuff'")
+    result = execute_command("env")
+    assert "HAI_SHELL_ALIASES" not in result.stdout
+    assert "HOME=" in result.stdout
+
+
+@pytest.mark.unit
+def test_redis_cli_passwords_are_sensitive():
+    from hai_sh.context import _is_sensitive_command
+
+    assert _is_sensitive_command("redis-cli -a " + "open" + "sesame42 ping")
+    assert _is_sensitive_command("redis-cli --pass " + "open" + "sesame42 ping")
+    assert not _is_sensitive_command("redis-cli ping")
