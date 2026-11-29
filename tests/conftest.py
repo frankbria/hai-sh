@@ -410,6 +410,17 @@ skip_if_no_ollama = pytest.mark.skipif(
 
 
 @pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory, monkeypatch):
+    """
+    Give every test its own empty HOME, so nothing a test runs (config init,
+    preferences, session memory) reads or writes the developer's ~/.hai.
+    Tests that need a particular HOME still set it themselves.
+    """
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+
+
+@pytest.fixture(autouse=True)
 def _no_inherited_histfile(monkeypatch):
     """A HISTFILE exported by the developer's shell must not leak into tests."""
     monkeypatch.delenv("HISTFILE", raising=False)

@@ -81,7 +81,8 @@ DEFAULT_CONFIG = {
     "memory": {
         "enabled": True,
         "session_enabled": True,
-        "session_max_interactions": 20,
+        "session_max_interactions": 10,
+        "session_timeout_minutes": 60,
         "directory_enabled": True,
         "directory_max_patterns": 100,
         "persistent_enabled": True,

@@ -287,13 +287,19 @@ class MemoryConfig(BaseModel):
     )
     session_enabled: bool = Field(
         default=True,
-        description="Enable session memory (in-memory interaction tracking)",
+        description="Enable session memory (recent interactions in this terminal)",
     )
     session_max_interactions: int = Field(
-        default=20,
-        description="Maximum interactions to store in session memory",
+        default=10,
+        description="Maximum interactions to keep in a terminal session's memory",
         ge=1,
         le=100,
+    )
+    session_timeout_minutes: int = Field(
+        default=60,
+        description="Forget a terminal session's memory after this many idle minutes",
+        ge=1,
+        le=10080,
     )
     directory_enabled: bool = Field(
         default=True,
