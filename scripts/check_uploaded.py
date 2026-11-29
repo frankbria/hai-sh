@@ -52,7 +52,10 @@ def served_before(base, version):
     try:
         return index_files(base, version)
     except urllib.error.HTTPError as e:
-        e.close()  # it holds the response body; don't leave that to the GC
+        # It holds the response body; don't leave that to the GC. On Python
+        # 3.9 an HTTPError made without a body (fp=None) can't be closed.
+        if getattr(e, "fp", None) is not None:
+            e.close()
         if e.code == 404:
             return {}
         raise
