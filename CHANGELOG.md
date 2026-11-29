@@ -86,6 +86,12 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
+  appended their own context lines after hai's system prompt, which already
+  holds the context, so the model saw the directory twice and a bogus
+  "Git branch: unknown". A system prompt is now used as is. A memory store
+  that fails to read is skipped instead of failing the whole request.
+
 - The Ctrl+X Ctrl+H binding failed on every query when gum isn't installed:
   hai's "hai is thinking..." line was captured along with the JSON, so the
   shell couldn't parse the reply. `--suggest-only` now writes only the JSON.
