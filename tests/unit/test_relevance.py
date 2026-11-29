@@ -58,9 +58,10 @@ def test_unsure_query_keeps_every_source():
 @pytest.mark.unit
 def test_git_query_keeps_git_and_drops_unrelated_sources():
     selected, info = select_relevant_parts(PARTS, "what branch am I on", threshold=0.3)
-    assert set(selected) == {"cwd", "git"}
+    # Session memory is always kept: follow-ups rarely say they are one (#54)
+    assert set(selected) == {"cwd", "git", "memory_session"}
     assert info["unsure"] is False
-    assert set(info["dropped"]) == {"env", "files", "shell_history", "memory_session"}
+    assert set(info["dropped"]) == {"env", "files", "shell_history"}
 
 
 @pytest.mark.unit
