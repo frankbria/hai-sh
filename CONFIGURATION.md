@@ -845,8 +845,9 @@ into the prompt.
   (mode 600). Secrets are redacted before anything is written, and stored
   text is capped (500 characters of output per request), so a file stays a
   few KB.
-- **How long**: a session idle for `session_timeout_minutes` is forgotten,
-  and its file is removed the next time hai saves a session.
+- **How long**: a session idle for `session_timeout_minutes` is forgotten.
+  Its file is removed by a later save once it's a week old (the longest
+  timeout another terminal could use).
 
 Set `session_enabled: false` to keep nothing between runs.
 

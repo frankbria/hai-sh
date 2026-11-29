@@ -8,6 +8,7 @@ This module provides a three-tier memory system for maintaining context:
 - PersistentPreferences: User-wide patterns stored in ~/.hai/preferences.json
 """
 
+import fcntl
 import json
 import os
 import tempfile
@@ -25,7 +26,26 @@ MAX_STORED_RESULT_CHARS = 500
 
 DEFAULT_SESSION_INTERACTIONS = 10
 DEFAULT_SESSION_TIMEOUT_MINUTES = 60
-SESSION_FILE_MAX_AGE_SECONDS = 24 * 3600
+SESSION_FILE_MAX_AGE_SECONDS = 10080 * 60  # memory.session_timeout_minutes maximum
+
+
+# Output longer than this isn't kept at all: redacting it costs time, and
+# only its first MAX_STORED_RESULT_CHARS would be kept anyway.
+MAX_REDACTED_RESULT_CHARS = 64 * 1024
+
+
+def _stored_result(result: Optional[str]) -> str:
+    """
+    The part of a command's output session memory keeps: redacted as a
+    whole first (a cut would hide the end marker of a private key from the
+    redactor), then capped; output holding key material isn't kept.
+    """
+    if not result or len(result) > MAX_REDACTED_RESULT_CHARS:
+        return ""
+    redacted = redact_sensitive_output(result)
+    if "PRIVATE KEY-----" in redacted.replace("***SSH_PRIVATE_KEY_REDACTED***", ""):
+        return ""
+    return redacted[:MAX_STORED_RESULT_CHARS]
 
 
 def _process_start_time(pid: int) -> Optional[str]:
@@ -125,21 +145,30 @@ class SessionMemory:
         """
         sessions = self.sessions_dir()
         path = self._session_file()
-        # Another hai run in this terminal may have saved since this one
-        # loaded; keep its interactions too.
-        merged = {self._key(i): i for i in self._read_interactions(path)}
-        merged.update({self._key(i): i for i in self.interactions})
-        self.interactions = sorted(merged.values(), key=lambda i: i.get("timestamp", 0))[
-            -self.max_interactions:
-        ]
         try:
-            _write_private_json(
-                path,
-                {"last_used": time.time(), "interactions": self.interactions},
-            )
+            sessions.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(sessions, 0o700)
+            lock_fd = os.open(sessions.parent / ".sessions.lock", os.O_RDWR | os.O_CREAT, 0o600)
         except OSError:
             return
+        try:
+            # One save at a time, so two hai runs in this terminal can't each
+            # merge and then overwrite the other's interaction.
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            cutoff = time.time() - self.timeout_minutes * 60
+            merged = {self._key(i): i for i in self._read_interactions(path)}
+            merged.update({
+                self._key(i): i for i in self.interactions
+                if self._valid(i) and i["timestamp"] >= cutoff  # don't revive expired ones
+            })
+            self.interactions = sorted(merged.values(), key=lambda i: i["timestamp"])[
+                -self.max_interactions:
+            ]
+            _write_private_json(path, {"last_used": time.time(), "interactions": self.interactions})
+        except OSError:
+            return
+        finally:
+            os.close(lock_fd)  # closing releases the lock
         self._remove_expired(sessions)
 
     @staticmethod
@@ -158,11 +187,23 @@ class SessionMemory:
         if not isinstance(last_used, (int, float)) or time.time() - last_used > self.timeout_minutes * 60:
             return []
         interactions = data.get("interactions")
-        return [i for i in interactions if isinstance(i, dict)] if isinstance(interactions, list) else []
+        if not isinstance(interactions, list):
+            return []
+        cutoff = time.time() - self.timeout_minutes * 60
+        return [i for i in interactions if self._valid(i) and i["timestamp"] >= cutoff]
+
+    @staticmethod
+    def _valid(interaction: Any) -> bool:
+        return (
+            isinstance(interaction, dict)
+            and isinstance(interaction.get("query"), str)
+            and isinstance(interaction.get("command"), str)
+            and isinstance(interaction.get("timestamp"), (int, float))
+        )
 
     def _remove_expired(self, sessions: Path) -> None:
-        # Other terminals may use a longer timeout than this one, so their
-        # files are only removed once a day old (or past ours, if longer).
+        # Other terminals may use any timeout up to the schema's maximum
+        # (7 days), so their files are only removed once older than that.
         cutoff = time.time() - max(self.timeout_minutes * 60, SESSION_FILE_MAX_AGE_SECONDS)
         try:
             entries = list(os.scandir(sessions))
@@ -195,9 +236,7 @@ class SessionMemory:
         interaction = {
             "query": redact_sensitive_output(query or "")[:MAX_STORED_QUERY_CHARS],
             "command": redact_sensitive_output(command or "")[:MAX_STORED_COMMAND_CHARS],
-            "result": redact_sensitive_output((result or "")[:MAX_STORED_RESULT_CHARS * 4])[
-                :MAX_STORED_RESULT_CHARS
-            ],
+            "result": _stored_result(result),
             "success": success,
             "timestamp": time.time(),
         }
