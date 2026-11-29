@@ -137,6 +137,12 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **Session memory is kept for follow-ups** (found by #54's integration
+  tests): a follow-up like "now only the biggest one" reads as a file
+  request, and #47's relevance filter dropped this terminal's recent
+  requests for it. Session memory is now always kept, like the current
+  directory.
+
 - **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
   appended their own context lines after hai's system prompt, which already
   holds the context, so the model saw the directory twice and a bogus
