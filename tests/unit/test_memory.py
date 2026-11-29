@@ -4,7 +4,9 @@ Tests for the memory system (session, directory, persistent).
 
 import json
 import os
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -1281,3 +1283,450 @@ class TestMemoryManagement:
             v for k, v in stats["disk_bytes"].items() if k != "total"
         )
         assert stats["limit_bytes"] == 10 * 1024 * 1024
+
+
+class TestProjectMemoryHardening:
+    def _project(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        project = tmp_path / "proj"
+        (project / ".git").mkdir(parents=True)
+        monkeypatch.chdir(project)
+        return project
+
+    def _save(self):
+        manager = MemoryManager()
+        manager.load_all()
+        manager.update_memory("q", "pytest", "", True)
+        manager.save_all()
+        return manager
+
+    @pytest.mark.unit
+    def test_non_ascii_signature_is_just_invalid(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        (project / ".hai" / "context.json").write_text(json.dumps({"patterns": ["x"], "signature": "é" * 64}))
+        manager = MemoryManager()
+        manager.load_all()
+        assert manager.directory.patterns == []
+
+    @pytest.mark.unit
+    def test_symlinked_gitignore_is_not_followed(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        target = tmp_path / "outside.txt"
+        (project / ".hai" / ".gitignore").symlink_to(target)
+        self._save()
+        assert not target.exists()
+
+    @pytest.mark.unit
+    def test_symlinked_hai_directory_is_not_written(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        outside = tmp_path / "elsewhere"
+        outside.mkdir()
+        (project / ".hai").symlink_to(outside, target_is_directory=True)
+        self._save()
+        assert list(outside.iterdir()) == []
+
+    @pytest.mark.unit
+    def test_oversized_context_file_is_not_read(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        big = project / ".hai" / "context.json"
+        # Larger than the biggest cap hai allows (10 MiB)
+        big.write_text('{"patterns": ["' + "x" * (11 * 1024 * 1024) + '"]}')
+        read = []
+        real = Path.read_text
+        monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (read.append(self), real(self, *a, **k))[1])
+        MemoryManager().load_all()
+        assert big not in read
+
+    @pytest.mark.unit
+    def test_key_file_appears_complete(self, tmp_path, monkeypatch):
+        from hai_sh.memory import _memory_key
+
+        monkeypatch.setenv("HOME", str(tmp_path))
+        key = _memory_key()
+        assert key and len(key) == 32
+        assert bytes.fromhex((tmp_path / ".hai" / "memory.key").read_text()) == key
+        # An empty key file (a crashed writer) isn't used as a key
+        (tmp_path / ".hai" / "memory.key").write_text("")
+        assert _memory_key() is None
+
+    @pytest.mark.unit
+    def test_existing_gitignore_gets_context_json_added(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        (project / ".hai" / ".gitignore").write_text("notes.txt\n")
+        self._save()
+        assert (project / ".hai" / ".gitignore").read_text() == "notes.txt\ncontext.json\n"
+        self._save()
+        assert (project / ".hai" / ".gitignore").read_text().count("context.json") == 1
+
+    @pytest.mark.unit
+    def test_size_limit_counts_utf8_bytes(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        manager = MemoryManager({"memory": {"directory_max_size_kb": 1}})
+        manager.load_all()
+        manager.update_memory("q", "echo " + "日本" * 100, "", True)
+        manager.save_all()
+        assert json.loads((project / ".hai" / "context.json").read_text(encoding="utf-8"))["patterns"]
+
+    @pytest.mark.unit
+    def test_home_dotfiles_repo_is_not_a_project(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        (home / ".git").mkdir(parents=True)
+        (home / "notes").mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.chdir(home / "notes")
+        self._save()
+        assert not (home / ".hai" / "context.json").exists()
+
+
+class TestProjectMemoryGitSafety:
+    def _project(self, tmp_path, monkeypatch, name="proj"):
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        monkeypatch.setenv("HOME", str(home))
+        project = tmp_path / name
+        project.mkdir()
+        subprocess_run = __import__("subprocess").run
+        subprocess_run(["git", "init", "-q"], cwd=project, check=True)
+        monkeypatch.chdir(project)
+        return project
+
+    def _save(self, command="pytest"):
+        manager = MemoryManager()
+        manager.load_all()
+        manager.update_memory("q", command, "", True)
+        manager.save_all()
+        return manager
+
+    @pytest.mark.unit
+    def test_a_tracked_context_json_is_not_overwritten(self, tmp_path, monkeypatch):
+        import subprocess
+
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        tracked = project / ".hai" / "context.json"
+        tracked.write_text('{"team": "notes"}\n')
+        subprocess.run(["git", "add", "-f", ".hai/context.json"], cwd=project, check=True)
+        self._save()
+        assert tracked.read_text() == '{"team": "notes"}\n'
+
+    @pytest.mark.unit
+    def test_an_untracked_unsigned_file_from_an_older_hai_is_replaced(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        (project / ".hai" / "context.json").write_text('{"patterns": ["old"]}')
+        self._save()
+        assert json.loads((project / ".hai" / "context.json").read_text())["patterns"] == ["pytest"]
+
+    @pytest.mark.unit
+    def test_negation_after_star_is_respected(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        (project / ".hai" / ".gitignore").write_text("*\n!context.json\n")
+        self._save()
+        assert (project / ".hai" / ".gitignore").read_text().endswith("!context.json\ncontext.json\n")
+
+    @pytest.mark.unit
+    def test_non_utf8_gitignore_does_not_break_saving(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path, monkeypatch)
+        (project / ".hai").mkdir()
+        (project / ".hai" / ".gitignore").write_bytes(b"# caf\xe9\nnotes.txt\n")
+        self._save()
+        assert (project / ".hai" / "context.json").exists()
+
+    @pytest.mark.unit
+    def test_another_projects_signed_file_does_not_validate(self, tmp_path, monkeypatch):
+        a = self._project(tmp_path, monkeypatch, "a")
+        self._save("make deploy-a")
+        b = tmp_path / "b"
+        (b / ".git").mkdir(parents=True)
+        (b / ".hai").mkdir()
+        (b / ".hai" / "context.json").write_text((a / ".hai" / "context.json").read_text())
+        monkeypatch.chdir(b)
+        manager = MemoryManager()
+        manager.load_all()
+        assert manager.directory.patterns == []
+
+    @pytest.mark.unit
+    def test_symlinked_context_json_is_not_read(self, tmp_path, monkeypatch):
+        a = self._project(tmp_path, monkeypatch, "a")
+        self._save("make deploy-a")
+        b = tmp_path / "b"
+        (b / ".git").mkdir(parents=True)
+        (b / ".hai").mkdir()
+        (b / ".hai" / "context.json").symlink_to(a / ".hai" / "context.json")
+        monkeypatch.chdir(b)
+        manager = MemoryManager()
+        manager.load_all()
+        assert manager.directory.patterns == []
+
+
+class TestProjectMemoryGitSafety2:
+    def _project(self, tmp_path, monkeypatch):
+        import subprocess
+
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        monkeypatch.setenv("HOME", str(home))
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        return repo
+
+    def _save(self):
+        manager = MemoryManager()
+        manager.load_all()
+        manager.update_memory("q", "pytest", "", True)
+        manager.save_all()
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("negation", ["!context.*", "!*.json", "!context.json"])
+    def test_glob_negations_are_respected(self, tmp_path, monkeypatch, negation):
+        repo = self._project(tmp_path, monkeypatch)
+        monkeypatch.chdir(repo)
+        (repo / ".hai").mkdir()
+        (repo / ".hai" / ".gitignore").write_text(f"*\n{negation}\n")
+        self._save()
+        assert (repo / ".hai" / ".gitignore").read_text().endswith("context.json\n")
+        assert (repo / ".hai" / ".gitignore").read_text().count("\ncontext.json\n") == 1
+
+    @pytest.mark.unit
+    def test_a_tracked_file_deleted_locally_is_not_recreated(self, tmp_path, monkeypatch):
+        import subprocess
+
+        repo = self._project(tmp_path, monkeypatch)
+        monkeypatch.chdir(repo)
+        (repo / ".hai").mkdir()
+        (repo / ".hai" / "context.json").write_text("{}")
+        subprocess.run(["git", "add", "-f", ".hai/context.json"], cwd=repo, check=True)
+        (repo / ".hai" / "context.json").unlink()
+        self._save()
+        assert not (repo / ".hai" / "context.json").exists()
+
+    @pytest.mark.unit
+    def test_tracked_file_in_a_subproject_of_the_repo_is_respected(self, tmp_path, monkeypatch):
+        import subprocess
+
+        repo = self._project(tmp_path, monkeypatch)
+        sub = repo / "pkg"
+        (sub / ".hai").mkdir(parents=True)
+        (sub / ".hai" / "context.json").write_text('{"team": 1}')
+        subprocess.run(["git", "add", "-f", "pkg/.hai/context.json"], cwd=repo, check=True)
+        monkeypatch.chdir(sub)
+        self._save()
+        assert (sub / ".hai" / "context.json").read_text() == '{"team": 1}'
+
+    @pytest.mark.unit
+    def test_deeply_nested_json_is_just_ignored(self, tmp_path, monkeypatch):
+        repo = self._project(tmp_path, monkeypatch)
+        monkeypatch.chdir(repo)
+        (repo / ".hai").mkdir()
+        (repo / ".hai" / "context.json").write_text("[" * 50_000 + "]" * 50_000)
+        manager = MemoryManager()
+        manager.load_all()
+        assert manager.directory.patterns == []
+
+
+class TestProjectMemoryGitSafety3:
+    def _repo(self, tmp_path, monkeypatch):
+        import subprocess
+
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        monkeypatch.setenv("HOME", str(home))
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        monkeypatch.chdir(repo)
+        return repo
+
+    def _save(self, command="pytest"):
+        manager = MemoryManager()
+        manager.load_all()
+        manager.update_memory("q", command, "", True)
+        manager.save_all()
+
+    @pytest.mark.unit
+    def test_leading_space_rule_does_not_count(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        (repo / ".hai").mkdir()
+        (repo / ".hai" / ".gitignore").write_text(" context.json\n")
+        self._save()
+        assert (repo / ".hai" / ".gitignore").read_text() == " context.json\ncontext.json\n"
+
+    @pytest.mark.unit
+    def test_hais_own_file_is_not_updated_once_git_tracks_it(self, tmp_path, monkeypatch):
+        import subprocess
+
+        repo = self._repo(tmp_path, monkeypatch)
+        self._save("first")
+        subprocess.run(["git", "add", "-f", ".hai/context.json"], cwd=repo, check=True)
+        before = (repo / ".hai" / "context.json").read_text()
+        self._save("second")
+        assert (repo / ".hai" / "context.json").read_text() == before
+
+    @pytest.mark.unit
+    def test_a_git_failure_counts_as_tracked(self, tmp_path, monkeypatch):
+        from hai_sh.memory import DirectoryMemory as DM
+
+        repo = self._repo(tmp_path, monkeypatch)
+        (repo / ".git" / "index").write_bytes(b"not an index")
+        assert DM._tracked_by_git(repo, ".hai/context.json") is True
+
+    @pytest.mark.unit
+    def test_outside_git_nothing_is_tracked(self, tmp_path, monkeypatch):
+        from hai_sh.memory import DirectoryMemory as DM
+
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        assert DM._tracked_by_git(plain, ".hai/context.json") is False
+
+    @pytest.mark.unit
+    def test_a_fifo_gitignore_is_not_opened(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        (repo / ".hai").mkdir()
+        os.mkfifo(repo / ".hai" / ".gitignore")
+        self._save()  # must return, not hang
+        assert not (repo / ".hai" / "context.json").exists()
+
+
+class TestProjectMemoryGitSafety4:
+    def _repo(self, tmp_path, monkeypatch):
+        import subprocess
+
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        monkeypatch.setenv("HOME", str(home))
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        monkeypatch.chdir(repo)
+        return repo
+
+    def _save(self, config=None, command="pytest"):
+        manager = MemoryManager(config)
+        manager.load_all()
+        manager.update_memory("q", command, "", True)
+        manager.save_all()
+        return manager
+
+    @pytest.mark.unit
+    def test_negation_with_a_path_counts(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        (repo / ".hai").mkdir()
+        (repo / ".hai" / ".gitignore").write_text("*\n!**/context.json\n")
+        self._save()
+        assert (repo / ".hai" / ".gitignore").read_text().endswith("!**/context.json\ncontext.json\n")
+
+    @pytest.mark.unit
+    def test_a_fifo_context_file_is_not_read(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        (repo / ".hai").mkdir()
+        os.mkfifo(repo / ".hai" / "context.json")
+        manager = MemoryManager()
+        manager.load_all()  # must return, not hang
+        assert manager.directory.patterns == []
+
+    @pytest.mark.unit
+    def test_without_git_on_path_a_repo_is_not_written(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
+        self._save()
+        assert not (repo / ".hai" / "context.json").exists()
+
+    @pytest.mark.unit
+    def test_lowering_the_size_cap_keeps_the_newest_history(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        manager = MemoryManager({"memory": {"directory_max_size_kb": 100, "directory_max_patterns": 500}})
+        manager.load_all()
+        for i in range(400):
+            manager.update_memory("q", f"echo pattern-{i:04d}-" + "x" * 60, "", True)
+        manager.save_all()
+        assert (repo / ".hai" / "context.json").stat().st_size > 10 * 1024
+
+        smaller = self._save({"memory": {"directory_max_size_kb": 10, "directory_max_patterns": 500}}, "newest")
+        patterns = smaller.directory.patterns
+        assert patterns[-1] == "newest"
+        assert len(patterns) > 50
+        assert (repo / ".hai" / "context.json").stat().st_size <= 10 * 1024
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS rejects non-UTF-8 names")
+def test_non_utf8_project_directory_does_not_crash_saving(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    project = Path(os.fsdecode(os.path.join(os.fsencode(tmp_path), b"proj\xff")))
+    (project / ".git").mkdir(parents=True)
+    monkeypatch.chdir(project)
+    manager = MemoryManager()
+    manager.load_all()
+    manager.update_memory("q", "pytest", "", True)
+    manager.save_all()  # must not raise
+
+
+@pytest.mark.unit
+def test_directory_memory_can_be_switched_off(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    project = tmp_path / "proj"
+    (project / ".git").mkdir(parents=True)
+    monkeypatch.chdir(project)
+    manager = MemoryManager({"memory": {"directory_enabled": False}})
+    manager.load_all()
+    manager.update_memory("q", "pytest", "", True)
+    manager.save_all()
+    assert not (project / ".hai").exists()
+    assert manager.directory.patterns == []
+
+
+@pytest.mark.unit
+def test_hai_dir_gitignore_keeps_the_key_and_history_private(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert _memory_key() is not None
+    rules = (tmp_path / ".hai" / ".gitignore").read_text().split()
+    assert {"memory.key", "sessions/", "preferences.json"} <= set(rules)
+    assert "config.yaml" not in rules  # dotfiles repos may track the config
+
+
+@pytest.mark.unit
+def test_existing_hai_dir_gitignore_gets_the_missing_private_rules(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / ".gitignore").write_text("mine\nsessions/\n")
+    _memory_key()
+    lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
+    assert lines[:2] == ["mine", "sessions/"]
+    assert "memory.key" in lines and lines.count("sessions/") == 1
+
+
+@pytest.mark.unit
+def test_project_memory_skips_what_the_history_filter_rejects():
+    memory = DirectoryMemory()
+    memory.add_pattern("mysql -u root -p" + "Open" + "Sesame42 -e 'SELECT 1'")
+    memory.add_pattern("make test")
+    assert memory.patterns == ["make test"]
+
+
+@pytest.mark.unit
+def test_a_negated_key_rule_in_the_home_gitignore_is_overridden(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / ".gitignore").write_text("memory.key\n!memory.key\n")
+    _memory_key()
+    lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
+    assert lines[-1] != "!memory.key"
+    assert lines.index("!memory.key") < len(lines) - 1 - lines[::-1].index("memory.key")

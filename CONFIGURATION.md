@@ -814,6 +814,76 @@ Git: feature-branch, 3 uncommitted changes, 2 staged files
 
 ---
 
+### `parallel_collection`, `collection_timeout_ms`
+
+hai collects git state, the file listing, shell history and environment side
+by side, and waits at most `collection_timeout_ms` (default 500) for them. A
+source that takes longer (a huge repository, a slow network filesystem) is
+left out of that request rather than holding it up; `hai --debug` names it.
+`parallel_collection: false` collects them one after another, with no time
+limit.
+
+### `cache_ttl_seconds`
+
+**Type**: `integer` (0-3600)
+**Default**: `30`
+
+hai keeps the git context it collected in `~/.hai/cache/` (mode 600) and
+reuses it for this many seconds, unless git's state changed meanwhile: a
+commit, checkout, `git add`, stash, or a file added or removed in the
+directory. Editing a file git already tracks isn't noticed until the time is
+up, which is why it's short. `0` turns the cache off. At most 50 entries are
+kept. hai runs git with `--no-optional-locks`, so it never rewrites your
+index.
+
+### Shell session: `include_aliases`, `env_include`, `env_exclude`
+
+```yaml
+context:
+  include_aliases: true          # your aliases, from the shell integration
+  env_include: ["VIRTUAL_ENV", "NODE_ENV", "MY_APP_*"]  # session variables to show
+  env_exclude: ["KUBECONFIG"]    # never show these
+```
+
+hai runs as its own process, so it can't see your aliases. The bash and zsh
+integrations pass them (the output of `alias`) every time you run `hai` or
+press the key binding. The prompt shows up to ten, those your request names
+first, marked as working only in your shell. Aliases whose value looks like
+it holds a secret are left out.
+
+Session variables (`Session: VIRTUAL_ENV=..., EDITOR=...`) come from
+`env_include` (glob patterns; by default `VIRTUAL_ENV`, `CONDA_DEFAULT_ENV`,
+`PYENV_VERSION`, `NODE_ENV`, `NVM_BIN`, `GOPATH`, `JAVA_HOME`, `EDITOR`,
+`VISUAL`, `PAGER`, `LANG`, `TERM`, `TMUX`, `KUBECONFIG`, `DOCKER_HOST`) minus `env_exclude`. Variables that look sensitive (keys,
+tokens, passwords, cloud credentials) are never shown, whatever the
+patterns say. Values are cut to 100 characters and redacted.
+
+### More context settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `include_file_listing` | `true` | List the current directory's files (filtered by the request) |
+| `file_listing_max_files` | `20` | At most this many entries (0-1000) |
+| `file_listing_max_depth` | `1` | How deep to look below the current directory (0-10) |
+| `file_listing_show_hidden` | `false` | Include dotfiles |
+| `include_session_memory` | `true` | This terminal's recent hai requests (see [Memory Settings](#memory-settings)) |
+| `include_directory_memory` | `true` | Commands you ran in this project |
+| `context_relevance_threshold` | `0.3` | How much of the request's wording (0-1) a source must share to be kept when the request doesn't clearly need it. hai keeps the sources a request names ("branch" means git, "file" means the listing) whatever their score, and keeps everything when the request points nowhere. `0` keeps every source. |
+
+### Summaries: `history_summary_window`, `summary_top`
+
+Long context is condensed rather than cut:
+
+- **History**: a run of the same command is one line, `git status (×3)`, and
+  the `history_summary_window` (default 100) commands before the newest
+  `history_length` are summed up by program:
+  `Earlier (100 commands): git 34, pytest 12, make 8, vim 5, ls 4`.
+  Commands the history filter rejects aren't counted. `0` turns the line off.
+- **File listing**: when it's cut to `file_listing_max_files`, a last line
+  says what's left out: `… not shown: 230 entries (180 .js, 40 .md, 10 directories)`.
+
+`summary_top` (default 5) sets how many programs a summary names.
+
 ### `max_context_tokens`
 
 **Type**: `integer`
@@ -1448,6 +1518,18 @@ hai --version
 # See any warnings
 hai --help
 ```
+
+### Context and memory settings
+
+A value in `context` or `memory` that's out of range is reported when hai
+starts and set to the nearest allowed value; one of the wrong type is
+reported and replaced by the setting's default:
+
+```
+Config: context.history_length is not valid (Input should be less than or equal to 100); using 100.
+```
+
+An unknown key there (often a typo) is reported as having no effect.
 
 ### Validation Errors
 

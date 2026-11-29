@@ -717,7 +717,7 @@ def test_generate_system_prompt_overrides_default(mock_openai_client, minimal_co
 
 @pytest.mark.unit
 def test_generate_system_prompt_with_context(mock_openai_client, minimal_config):
-    """Test system_prompt is combined with context."""
+    """A system prompt is used as is: hai builds it with the context already in it."""
     provider = OpenAIProvider(minimal_config)
 
     system_prompt = "You are a JSON command generator."
@@ -740,8 +740,8 @@ def test_generate_system_prompt_with_context(mock_openai_client, minimal_config)
         assert messages[0]['role'] == 'system'
         system_content = messages[0]['content']
         assert "JSON command generator" in system_content
-        assert "/home/user/project" in system_content
-        assert "main" in system_content
+        # Not appended again (it was, twice over, before #53)
+        assert "/home/user/project" not in system_content
 
 
 @pytest.mark.unit

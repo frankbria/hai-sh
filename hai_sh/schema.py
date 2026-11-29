@@ -227,9 +227,49 @@ class ContextConfig(BaseModel):
         ge=0,
         le=100,
     )
+    history_summary_window: int = Field(
+        default=100,
+        description="Older commands summarised by program in an 'Earlier' line (0 = off)",
+        ge=0,
+        le=1000,
+    )
+    summary_top: int = Field(
+        default=5,
+        description="How many programs or file kinds a summary line names",
+        ge=1,
+        le=20,
+    )
     include_env_vars: bool = Field(
         default=True,
         description="Include environment variables",
+    )
+    parallel_collection: bool = Field(
+        default=True,
+        description="Collect git, files, history and env side by side (false: one after another)",
+    )
+    collection_timeout_ms: int = Field(
+        default=500,
+        description="Leave out a source that isn't collected within this many ms (parallel mode)",
+        ge=50,
+        le=10000,
+    )
+    cache_ttl_seconds: int = Field(
+        default=30,
+        description="Reuse git context for this long while git's state is unchanged (0 = off)",
+        ge=0,
+        le=3600,
+    )
+    include_aliases: bool = Field(
+        default=True,
+        description="Include your shell aliases (passed by the shell integration) in context",
+    )
+    env_include: Optional[list[str]] = Field(
+        default=None,
+        description="Glob patterns of session variables to show (default: VIRTUAL_ENV, EDITOR, LANG, ...)",
+    )
+    env_exclude: list[str] = Field(
+        default_factory=list,
+        description="Glob patterns of variables never to show (sensitive ones never are)",
     )
     include_git_state: bool = Field(
         default=True,

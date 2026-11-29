@@ -122,13 +122,9 @@ class OpenAIProvider(BaseLLMProvider):
             # Build system message
             # Priority: system_prompt > context > default
             if system_prompt and system_prompt.strip():
-                # Use provided system prompt as base
+                # hai's system prompt already holds the context
+                # (prompt.build_system_prompt), so it's used as is.
                 system_content = system_prompt
-                # Append context if provided
-                if context:
-                    context_info = self._format_context(context, include_base=False)
-                    if context_info:
-                        system_content = f"{system_prompt}\n\n{context_info}"
                 messages.append({
                     "role": "system",
                     "content": system_content

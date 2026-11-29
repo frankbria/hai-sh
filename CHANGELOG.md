@@ -20,7 +20,8 @@ Not yet published to PyPI.
   too, whatever model it uses. To keep v0.1.4's behaviour, add under
   `providers.ollama`: `format: null`, `temperature: 0.7`, `think: null`.
 - **Run `hai-install-shell` again** (then open a new shell) to get the fixed
-  Ctrl+X Ctrl+H binding below. pip doesn't update the copy in `~/.hai/`.
+  Ctrl+X Ctrl+H binding below, and to let hai see your shell aliases.
+  pip doesn't update the copy in `~/.hai/`.
 - **New configs default to `gemma4:e2b`** (Apache 2.0, a 4.6 GB download).
   It isn't installed by `pip`; hai offers the download the first time you use
   it, or run `hai-model pull gemma4:e2b`.
@@ -98,6 +99,45 @@ Not yet published to PyPI.
   existed in the schema but did nothing. `hai --debug` shows memory use.
   `preferences.json` is now written mode 600.
 
+- **Context is collected side by side, with a time limit** (#50): git
+  state, the file listing, history and environment are collected in
+  parallel, and a source that isn't back within
+  `context.collection_timeout_ms` (default 500) is left out instead of
+  holding up the request (a 1 s git call now costs 0.3–0.5 s, not 1 s).
+  `context.parallel_collection: false` goes back to one after another.
+
+- **Git context is cached between runs** (#51): asking several things in a
+  row in the same directory reuses the git context for up to
+  `context.cache_ttl_seconds` (default 30), unless HEAD, the index, a stash
+  or the directory changed. Collecting it went from ~7 ms to ~0.5 ms on
+  Linux, and saves more on macOS, where each git process costs ~10 ms. hai
+  now runs git with `--no-optional-locks`, so `git status` never rewrites
+  your index.
+
+- **Shell aliases and session variables in context** (#40): the bash and
+  zsh integrations now pass your aliases to hai (a `hai` wrapper function
+  and the key binding set `HAI_SHELL_ALIASES`), and the prompt shows up to
+  ten (those the request names first), marked as working only in your
+  shell. Session variables such as `VIRTUAL_ENV`, `NODE_ENV` and `EDITOR`
+  are shown too, chosen by `context.env_include`/`env_exclude` glob
+  patterns. Aliases or variables that look like they hold a secret are left
+  out. `context.include_aliases: false` turns aliases off.
+
+- **v0.2 settings are checked and documented** (#52): a `context` or
+  `memory` value of the wrong type or out of range is reported at startup
+  and replaced by its default, and an unknown key there (a typo) is
+  reported. Before, the CLI used whatever it found. New configs from
+  `hai --init` include the context and memory sections, and
+  CONFIGURATION.md documents every context setting.
+
+- **Long context is summarised** (#49): a run of the same command in
+  history is one line (`git status (×3)`), the 100 commands before the
+  newest ones are summed up by program
+  (`Earlier (100 commands): git 34, pytest 12, ...`), and a cut file listing
+  says what it left out (`… not shown: 230 entries (180 .js, 40 .md, ...)`).
+  `context.history_summary_window` (0 turns it off) and
+  `context.summary_top` set the size.
+
 - **The prompt fits the model's context window** (#48): the context budget is
   what's left of the window after hai's instructions, the request, the reply
   (`num_predict`/`max_tokens`) and a 5% margin, capped by
@@ -106,6 +146,14 @@ Not yet published to PyPI.
   that Ollama silently cuts from the start. Tokens are estimated at 3
   characters each, rounded up. `hai --debug` shows the budget and what was
   trimmed; a window too small for hai's own instructions prints a warning.
+
+- **Context follows what the request needs** (#47): hai reads the request
+  for signs of what it's about (git words, file words and patterns like
+  `*.py`, "again"/"last" for history, env words) and keeps those sources,
+  plus any whose content shares the request's words. A request that points
+  nowhere ("what time is it") now keeps all context for the budget to trim;
+  before, word overlap alone at a 0.3 threshold dropped nearly everything.
+  Stopwords no longer count as overlap. `hai --debug` shows the decision.
 
 - **File listing follows the request** (#41): the listing in the prompt is
   now filtered by the query (it never was), with request words of 3+ letters
@@ -121,7 +169,19 @@ Not yet published to PyPI.
   spaces, quotes or renames are exact, and dirty files and ahead/behind come
   from one `git status --porcelain=v2 --branch` call instead of three.
 
+- **hai starts 10× faster** (#56): `hai --version` took ~0.9 s (as in
+  v0.1.4), mostly importing the OpenAI and Anthropic SDKs, pydantic and rich
+  even on Ollama. They now load when used, and `hai --version` takes
+  ~0.09 s. Performance tests hold startup, context collection (<100 ms) and
+  memory operations (<20 ms) to their budgets.
+
 ### Fixed
+
+- **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
+  appended their own context lines after hai's system prompt, which already
+  holds the context, so the model saw the directory twice and a bogus
+  "Git branch: unknown". A system prompt is now used as is. A memory store
+  that fails to read is skipped instead of failing the whole request.
 
 - **Shell history context** (#39): bash `HISTTIMEFORMAT` timestamp lines
   (`#1700000000`) are no longer sent as commands; a multi-line zsh command is

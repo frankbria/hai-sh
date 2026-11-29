@@ -9,6 +9,7 @@ environment to provide to the LLM, including:
 - Shell history
 """
 
+import fnmatch
 import os
 import re
 import shlex
@@ -698,6 +699,120 @@ def format_env_context(context: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+# ============================================================================
+# Shell Session Context (aliases, session variables)
+# ============================================================================
+
+# Variables that say something about the session and are safe to show.
+DEFAULT_SESSION_ENV_INCLUDE = [
+    "VIRTUAL_ENV", "CONDA_DEFAULT_ENV", "PYENV_VERSION", "NODE_ENV", "NVM_BIN",
+    "GOPATH", "JAVA_HOME", "EDITOR", "VISUAL", "PAGER", "LANG", "TERM",
+    "TMUX", "KUBECONFIG", "DOCKER_HOST",
+]
+SESSION_VALUE_MAX_CHARS = 100
+ALIASES_MAX_INPUT_CHARS = 16 * 1024
+
+_ALIAS_LINE = re.compile(r"^(?:alias\s+)?([^=\s]+)=(.*)$", re.DOTALL)
+
+
+def get_shell_aliases(raw: Optional[str] = None) -> dict[str, str]:
+    """
+    The user's shell aliases, from the output of `alias`.
+
+    hai runs as its own process and can't see the shell's aliases, so the
+    bash and zsh integrations pass that output in HAI_SHELL_ALIASES. Both
+    formats are read: bash's `alias ll='ls -l'` and zsh's `ll='ls -l'`.
+    Aliases whose value looks like it holds a secret are left out.
+
+    Args:
+        raw: Output of `alias` (default: $HAI_SHELL_ALIASES)
+
+    Returns:
+        dict: Alias name -> value
+    """
+    if raw is None:
+        raw = os.environ.get("HAI_SHELL_ALIASES", "")
+    aliases: dict[str, str] = {}
+    pending = ""
+    for line in raw[:ALIASES_MAX_INPUT_CHARS].splitlines():
+        # A quoted value may span lines; join until the quotes balance
+        entry = f"{pending}\n{line}" if pending else line.strip()
+        match = _ALIAS_LINE.match(entry)
+        if not match:
+            pending = ""
+            continue
+        name, value = match.groups()
+        try:
+            words = shlex.split(value)
+        except ValueError:
+            pending = entry
+            continue
+        pending = ""
+        value = words[0] if len(words) == 1 else value
+        if value and not _is_sensitive_command(value):
+            aliases[name] = value
+    return aliases
+
+
+def get_session_env_vars(
+    include: Optional[list[str]] = None,
+    exclude: Optional[list[str]] = None,
+) -> dict[str, str]:
+    """
+    Exported variables that describe this shell session (virtualenv, editor,
+    language, ...): names matching an `include` glob and no `exclude` glob,
+    never a sensitive one (is_sensitive_env_var). Values are cut to 100
+    characters and redacted.
+
+    Args:
+        include: Glob patterns of names to show (default:
+            DEFAULT_SESSION_ENV_INCLUDE)
+        exclude: Glob patterns of names never to show
+
+    Returns:
+        dict: Name -> value
+    """
+    include = DEFAULT_SESSION_ENV_INCLUDE if include is None else include
+    exclude = exclude or []
+    found = {}
+    for name, value in sorted(os.environ.items()):
+        if not any(fnmatch.fnmatchcase(name, pattern) for pattern in include):
+            continue
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in exclude):
+            continue
+        # The raw alias list is passed through its own filter, never as a variable
+        if name == "HAI_SHELL_ALIASES" or is_sensitive_env_var(name) or not value:
+            continue
+        value = redact_sensitive_output(value)
+        if len(value) > SESSION_VALUE_MAX_CHARS:
+            value = value[:SESSION_VALUE_MAX_CHARS] + "..."
+        found[name] = value
+    return found
+
+
+def format_shell_session(
+    session_vars: dict[str, str],
+    aliases: dict[str, str],
+    query: str = "",
+    max_aliases: int = 10,
+) -> str:
+    """
+    Session variables and a few aliases for the prompt. Aliases the request
+    mentions come first; the list is capped to keep the prompt small.
+    """
+    lines = []
+    if session_vars:
+        lines.append("Session: " + ", ".join(f"{k}={v}" for k, v in session_vars.items()))
+    if aliases:
+        words = set(re.findall(r"[\w.-]+", query.lower()))
+        ranked = sorted(aliases, key=lambda n: (n.lower() not in words, n))
+        shown = ranked[:max_aliases]
+        items = ", ".join(f"{n}='{aliases[n]}'" for n in shown)
+        more = f" (+{len(aliases) - len(shown)} more)" if len(aliases) > len(shown) else ""
+        lines.append(f"Aliases (only in your shell, not in commands hai runs): {items}{more}")
+    return "\n".join(lines)
+
+
 def _format_file_size(size_bytes: int) -> str:
     """
     Convert bytes to human-readable format (B, KB, MB, GB).
@@ -858,7 +973,8 @@ def get_file_listing_context(
     max_files: int = 20,
     max_depth: int = 1,
     show_hidden: bool = False,
-    query: Optional[str] = None
+    query: Optional[str] = None,
+    summary_top: int = 4,
 ) -> dict[str, Any]:
     """
     Collect file listing with efficient directory traversal.
@@ -973,6 +1089,20 @@ def get_file_listing_context(
         # How many entries the query matched, when it narrowed the listing
         context["matched_count"] = len(ranked) if len(ranked) < len(all_files) else None
 
+        # What the listing leaves out, by kind, so the model knows it's there
+        rest = ranked[max_files:]
+        kinds: dict[str, int] = {}
+        for entry in rest:
+            if entry["type"] == "dir":
+                kind = "directories"
+            else:
+                kind = os.path.splitext(entry["name"])[1].lower() or "no extension"
+            kinds[kind] = kinds.get(kind, 0) + 1
+        context["not_shown"] = {
+            "count": len(rest),
+            "kinds": sorted(kinds.items(), key=lambda x: (-x[1], x[0]))[:summary_top],
+        }
+
         files = []
         for file_info in selected:
             entry = file_info.pop("_entry")
@@ -1065,6 +1195,12 @@ def format_file_listing_context(context: dict[str, Any]) -> str:
                 else:
                     lines.append(f"  {name}")
 
+    not_shown = context.get("not_shown") or {}
+    if not_shown.get("count"):
+        kinds = ", ".join(f"{n} {kind}" for kind, n in not_shown.get("kinds", []))
+        more = "+" if context.get("scan_limited") else ""
+        lines.append(f"  … not shown: {not_shown['count']}{more} entries" + (f" ({kinds})" if kinds else ""))
+
     # Footer if truncated
     if truncated and matched is None:
         lines.append(f"(truncated, showing {len(files)} of {total_shown} files)")
@@ -1142,6 +1278,40 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
         return history_file
 
     return None
+
+
+def _shell_words(command: str) -> list[str]:
+    """The command split as the shell would (quotes removed, continuations
+    joined, ; & | as separators even without spaces around them)."""
+    command = command.replace("\\\n", "")
+    command = re.sub(r"[;&|]+", " ; ", command)
+    try:
+        return shlex.split(command)
+    except ValueError:  # unbalanced quotes
+        return [w.strip("'\"") for w in command.split()]
+
+
+def _has_password_option(command: str) -> bool:
+    """
+    A password passed as an option: --password x / --password=x anywhere,
+    -p x for a login command (docker/podman/helm login), -a/--pass x for
+    redis-cli. Checked on shell words, so quoting the flag doesn't hide it.
+    """
+    lowered = command.lower()
+    if "pass" not in lowered and "-p" not in lowered and "-a" not in lowered:
+        return False
+    words = _shell_words(command)
+    login = "login" in words
+    redis = any(Path(w).name == "redis-cli" for w in words)
+    for i, word in enumerate(words):
+        has_next = i + 1 < len(words)
+        if word.startswith("--password=") or (word == "--password" and has_next):
+            return True
+        if login and (word == "-p" and has_next or (word.startswith("-p") and len(word) > 2)):
+            return True
+        if redis and (word in ("-a", "--pass") and has_next or word.startswith("--pass=")):
+            return True
+    return False
 
 
 _MAYBE_USER_FLAG = re.compile(r"-[A-Za-z]*u")
@@ -1250,6 +1420,9 @@ def _is_sensitive_command(command: str) -> bool:
 
     # curl/wget style basic auth with the password inline: -u user:pass
     if _has_inline_basic_auth(command):
+        return True
+
+    if _has_password_option(command):
         return True
 
     # Anything the output redactor would hide (API keys, GitHub tokens,
@@ -1462,7 +1635,38 @@ def _parse_fish_history(content: str) -> list[str]:
     return commands
 
 
-def get_shell_history(length: int = 10) -> dict[str, Any]:
+_WRAPPERS = frozenset(("sudo", "doas", "env", "time", "nohup", "exec", "command", "builtin", "nice"))
+# sudo/env options that take a value (sudo -u root, env -u NAME)
+_WRAPPER_OPTIONS_WITH_VALUE = frozenset(("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-n", "-S"))
+
+
+def _program_name(command: str) -> str:
+    """The program a command runs: skips VAR=value and wrappers (sudo, env,
+    time, ...) with their options."""
+    words = command.split()
+    i = 0
+    after_wrapper = False
+    while i < len(words):
+        word = words[i]
+        if "=" in word.split("/")[0] and not word.startswith("-"):
+            i += 1  # FOO=1 make
+            continue
+        if word in _WRAPPERS:
+            after_wrapper = True
+            i += 1
+            continue
+        if after_wrapper and word.startswith("-"):
+            i += 2 if word in _WRAPPER_OPTIONS_WITH_VALUE else 1
+            continue
+        return os.path.basename(word)
+    return ""
+
+
+def get_shell_history(
+    length: int = 10,
+    summary_window: int = 100,
+    summary_top: int = 5,
+) -> dict[str, Any]:
     """
     Collect shell history from the current shell's history file.
 
@@ -1494,6 +1698,9 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
         "shell_type": "unknown",
         "total_count": 0,
         "filtered_count": 0,
+        "repeats": [],
+        "earlier": [],
+        "earlier_total": 0,
         "error": None,
     }
 
@@ -1543,20 +1750,42 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
 
         context["total_count"] = len(all_commands)
 
-        # Walk back from the newest command until `length` are kept. Older
-        # ones never reach the prompt, so they aren't checked at all.
+        # Walk back from the newest command until `length` are kept, folding
+        # a run of the same command into one entry with its count. The next
+        # `summary_window` commands are only counted by program, for the
+        # "Earlier" line; anything older isn't checked at all.
         kept: list[str] = []
+        repeats: list[int] = []
+        earlier: dict[str, int] = {}
+        earlier_total = 0
         filtered_count = 0
+        in_earlier = False  # past the kept commands, counting for "Earlier"
         for command in reversed(all_commands):
-            if len(kept) >= length:
+            if in_earlier and earlier_total >= summary_window:
                 break
             if len(command) > HISTORY_MAX_COMMAND_LENGTH or _is_sensitive_command(command):
-                filtered_count += 1
-            else:
+                if not in_earlier:
+                    filtered_count += 1
+                continue
+            if not in_earlier and kept and kept[-1] == command:
+                repeats[-1] += 1  # the run goes on
+            elif len(kept) < length:
                 kept.append(command)
+                repeats.append(1)
+            else:
+                in_earlier = True
+                if earlier_total >= summary_window:
+                    break
+                program = _program_name(command)
+                if program:
+                    earlier[program] = earlier.get(program, 0) + 1
+                earlier_total += 1
 
         context["filtered_count"] = filtered_count
         context["commands"] = kept[::-1]
+        context["repeats"] = repeats[::-1]
+        context["earlier"] = sorted(earlier.items(), key=lambda x: (-x[1], x[0]))[:summary_top]
+        context["earlier_total"] = earlier_total
 
     except Exception as e:
         context["error"] = f"Unexpected error: {e}"
@@ -1601,13 +1830,22 @@ def format_shell_history(context: dict[str, Any]) -> str:
     # Limit display to reasonable number
     display_commands = commands[-10:]  # Show at most 10
 
-    for i, cmd in enumerate(display_commands, 1):
+    repeats = context.get("repeats") or [1] * len(commands)
+    display_repeats = repeats[-len(display_commands):]
+    for i, (cmd, times) in enumerate(zip(display_commands, display_repeats), 1):
         # A multi-line command stays on its numbered line
         cmd = cmd.replace("\r", "").replace("\n", "\\n")
         # Truncate very long commands
         if len(cmd) > 80:
             cmd = cmd[:77] + "..."
-        lines.append(f"  {i}. {cmd}")
+        suffix = f" (×{times})" if times > 1 else ""
+        lines.append(f"  {i}. {cmd}{suffix}")
+
+    # Older commands, summarised by program
+    earlier = context.get("earlier") or []
+    if earlier:
+        counts = ", ".join(f"{program} {count}" for program, count in earlier)
+        lines.append(f"  Earlier ({context.get('earlier_total', 0)} commands): {counts}")
 
     # Footer with filtering info if applicable
     if filtered_count > 0:
@@ -1629,8 +1867,10 @@ def _run_git_bytes(directory: str, *args: str) -> Optional[str]:
     that isn't valid UTF-8 can't raise, and no newline translation alters paths.
     """
     try:
+        # --no-optional-locks: status mustn't rewrite the index (it would
+        # change the user's repository, and the context cache's fingerprint)
         result = subprocess.run(
-            ["git", *args], cwd=directory, capture_output=True, timeout=5
+            ["git", "--no-optional-locks", *args], cwd=directory, capture_output=True, timeout=5
         )
     except (subprocess.TimeoutExpired, OSError):
         return None

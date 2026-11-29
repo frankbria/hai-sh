@@ -8,20 +8,27 @@ applying defaults, and validating settings.
 import os
 import re
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import yaml
 
 from hai_sh.init import get_config_path, init_hai_directory
 
-try:
-    from hai_sh.schema import HaiConfig, validate_config_dict
+# pydantic takes ~0.1 s to import; the schema loads when a config is
+# validated, not whenever hai starts (#56).
+import importlib.util as _importlib_util
 
-    PYDANTIC_AVAILABLE = True
-except ImportError:
-    PYDANTIC_AVAILABLE = False
-    HaiConfig = None  # type: ignore
-    validate_config_dict = None  # type: ignore
+PYDANTIC_AVAILABLE = _importlib_util.find_spec("pydantic") is not None
+
+if TYPE_CHECKING:
+    from hai_sh.schema import HaiConfig
+
+
+def validate_config_dict(config_dict: dict):
+    """hai_sh.schema.validate_config_dict, imported on first use."""
+    from hai_sh.schema import validate_config_dict as validate
+
+    return validate(config_dict)
 
 
 # The one place the default model is named; hai_sh/data/models.yaml must agree
@@ -56,8 +63,16 @@ DEFAULT_CONFIG = {
     "context": {
         "include_history": True,
         "history_length": 10,
+        "history_summary_window": 100,
+        "summary_top": 5,
         "include_env_vars": True,
         "include_git_state": True,
+        "parallel_collection": True,
+        "collection_timeout_ms": 500,
+        "cache_ttl_seconds": 30,
+        "include_aliases": True,
+        "env_include": None,
+        "env_exclude": [],
         "include_file_listing": True,
         "file_listing_max_files": 20,
         "file_listing_max_depth": 1,
@@ -333,6 +348,89 @@ def validate_config(config: dict) -> list[str]:
                     "Set ANTHROPIC_API_KEY environment variable or add to config."
                 )
 
+    return warnings
+
+
+# Older names for memory settings that hai still reads (MemoryManager)
+_LEGACY_SETTING_NAMES = {
+    "memory": {"session_size", "directory_pattern_limit", "preferences_pattern_limit"},
+}
+
+
+def _nearest_bound(model, key: str, value, error: dict):
+    """For a number outside its range, the bound it passed (0 -> the minimum),
+    which is closer to what was meant than the default; None otherwise."""
+    if error.get("type") not in ("greater_than_equal", "less_than_equal", "greater_than", "less_than"):
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    bounds = {}
+    for meta in model.model_fields[key].metadata:
+        for name in ("ge", "le", "gt", "lt"):
+            if getattr(meta, name, None) is not None:
+                bounds[name] = getattr(meta, name)
+    low = bounds.get("ge", bounds.get("gt"))
+    high = bounds.get("le", bounds.get("lt"))
+    if low is not None and value < low:
+        return low
+    if high is not None and value > high:
+        return high
+    return None
+
+
+def check_context_and_memory(config: dict) -> list[str]:
+    """
+    Check the `context` and `memory` settings against the schema.
+
+    The CLI loads the config without full validation (an unknown key
+    anywhere would stop it), so this checks these two sections on their own:
+    a number out of range is reported and set to the bound it passed, and a
+    value of the wrong type is reported and replaced by its default, so hai
+    behaves as documented; an unknown key is reported
+    (a typo would otherwise do nothing, silently) and left in place.
+
+    Args:
+        config: Loaded configuration dictionary (changed in place)
+
+    Returns:
+        list[str]: One message per problem
+    """
+    if not PYDANTIC_AVAILABLE:
+        return []
+    from pydantic import ValidationError
+
+    from hai_sh.schema import ContextConfig, MemoryConfig
+
+    warnings = []
+    for section, model in (("context", ContextConfig), ("memory", MemoryConfig)):
+        values = config.get(section)
+        if values is None:
+            # `memory:` with nothing under it: the defaults
+            config[section] = model().model_dump()
+            continue
+        if not isinstance(values, dict):
+            warnings.append(f"Config: '{section}' should be a mapping of settings; using the defaults.")
+            config[section] = model().model_dump()
+            continue
+        known = set(model.model_fields)
+        for key in values:
+            if key not in known and key not in _LEGACY_SETTING_NAMES.get(section, set()):
+                warnings.append(f"Config: unknown setting {section}.{key} (no effect).")
+        for key in sorted(known & set(values)):
+            try:
+                # Keep the converted value ("0.3" -> 0.3), as the schema would
+                values[key] = getattr(model(**{key: values[key]}), key)
+            except ValidationError as e:
+                error = e.errors()[0]
+                replacement = _nearest_bound(model, key, values[key], error)
+                if replacement is None:
+                    replacement = model.model_fields[key].get_default(call_default_factory=True)
+                reason = error.get("msg", "invalid value")
+                # The value isn't shown: ${VAR} expansion may have put a secret in it
+                warnings.append(
+                    f"Config: {section}.{key} is not valid ({reason}); using {replacement!r}."
+                )
+                values[key] = replacement
     return warnings
 
 

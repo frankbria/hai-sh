@@ -13,6 +13,8 @@ Also includes smart context injection with:
 import json
 import os
 import re
+import threading
+import time
 from typing import Any, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -1039,6 +1041,23 @@ def budget_warnings(report: dict[str, Any], debug: bool = False) -> list[str]:
             f" (window {report.get('window')}, reply {report.get('reply_reserve')},"
             f" instructions {report.get('overhead_tokens')}, request {report.get('query_tokens')})"
         )
+        relevance = report.get("relevance")
+        if relevance:
+            if relevance.get("unsure"):
+                line = "Debug: relevance: no clear need in the request, keeping all context"
+                if relevance.get("dropped"):
+                    line += f" but unrelated saved memory ({', '.join(relevance['dropped'])})"
+                lines.append(line)
+            else:
+                line = f"Debug: relevance: request needs: {', '.join(relevance.get('needs', []))}"
+                if relevance.get("dropped"):
+                    line += f"; dropped: {', '.join(relevance['dropped'])}"
+                lines.append(line)
+        collection = report.get("collection") or {}
+        if collection.get("timed_out"):
+            lines.append(f"Debug: context sources too slow, left out: {', '.join(collection['timed_out'])}")
+        if collection.get("failed"):
+            lines.append(f"Debug: context sources that failed: {', '.join(collection['failed'])}")
         if report.get("truncated"):
             lines.append(f"Debug: context truncated to fit: {', '.join(report['truncated'])}")
         if report.get("dropped"):
@@ -1046,11 +1065,92 @@ def budget_warnings(report: dict[str, Any], debug: bool = False) -> list[str]:
     return lines
 
 
+# Words that say nothing about which context a request needs.
+_RELEVANCE_STOPWORDS = frozenset("""
+    a an the and or but if of in on at to for from by with into onto over
+    is are was were be been am do does did done have has had can could will
+    would should shall may might must i me my mine we us our you your it its
+    this that these those there here what which who whom whose when where why
+    how all any some each every no not please want need show tell give get
+    make let just now then than so very
+""".split())
+
+# Words showing that a request needs a context source.
+QUERY_INTENTS: dict[str, frozenset] = {
+    "git": frozenset("""
+        git branch branches commit commits committed push pull fetch merge
+        rebase stash stashes diff checkout switch repo repository staged
+        unstaged untracked tag tags remote upstream origin blame changes
+        changed modified conflict conflicts revert reset
+    """.split()),
+    "files": frozenset("""
+        file files folder folders directory directories dir dirs ls list find
+        delete remove rm move mv copy cp rename size sizes largest biggest
+        smallest newest oldest open edit cat read count lines grep search
+        zip unzip tar extract compress archive chmod permissions empty
+        hidden contents
+    """.split()),
+    "shell_history": frozenset("""
+        again last previous earlier before repeat redo undo rerun history
+        same
+    """.split()),
+    "env": frozenset("""
+        env environment variable variables path shell user username home
+        version versions installed hostname alias aliases virtualenv venv
+    """.split()),
+}
+
+# Context parts that follow another source's need.
+_INTENT_FOR_PART = {
+    "git_enhanced": "git",
+    "memory_session": "shell_history",
+    "memory_dir": "shell_history",
+    "memory_prefs": "shell_history",
+}
+
+# Saved memory that an unsure request gets only when it shares words with it
+_ONLY_WHEN_RELEVANT = frozenset({"memory_dir", "memory_prefs"})
+
+# A file pattern or extension in the request (*.py, .log) means files.
+_FILE_PATTERN = re.compile(r"(?:^|\s)(?:\*|\w*)\.[A-Za-z0-9]{1,5}\b")
+
+
+def _relevance_words(text: str) -> set[str]:
+    """Words for overlap: plain words plus dotted/pathy ones (app.py, src/x)."""
+    words = set(re.findall(r"\w+", text))
+    # Whitespace-separated tokens with a separator inside, found without a
+    # regex that would backtrack over a long word
+    for token in text.split():
+        token = token.strip(".,;:!?\"'()[]{}<>")
+        if re.search(r"\w[./-]\w", token):
+            words.add(token)
+    return {w for w in words if w not in _RELEVANCE_STOPWORDS}
+
+
+def analyze_query(query: str) -> set[str]:
+    """
+    Which context sources a request needs, from the words it uses.
+
+    Returns:
+        set: Source names from QUERY_INTENTS ('git', 'files',
+            'shell_history', 'env'); empty when nothing in the request
+            points to a source, meaning hai can't tell and keeps everything
+    """
+    if not query:
+        return set()
+    words = set(re.findall(r"[a-z]+", query.lower()))
+    needs = {source for source, intent in QUERY_INTENTS.items() if words & intent}
+    if _FILE_PATTERN.search(query):
+        needs.add("files")
+    return needs
+
+
 def _calculate_relevance(context: str, query: str) -> float:
     """
     Calculate relevance score between context and query.
 
-    Uses simple word overlap and domain keyword matching.
+    The share of the query's words (stopwords left out) that appear in the
+    context, plus a small boost for shared domain keywords.
 
     Args:
         context: Context text
@@ -1062,23 +1162,16 @@ def _calculate_relevance(context: str, query: str) -> float:
     if not context or not query:
         return 0.0
 
-    # Normalize to lowercase
-    context_lower = context.lower()
-    query_lower = query.lower()
-
-    # Extract words (alphanumeric sequences)
-    context_words = set(re.findall(r'\b\w+\b', context_lower))
-    query_words = set(re.findall(r'\b\w+\b', query_lower))
+    context_words = _relevance_words(context.lower())
+    query_words = _relevance_words(query.lower())
 
     if not query_words:
         return 0.0
 
-    # Calculate word overlap
     overlap = len(context_words & query_words)
     if overlap == 0:
         return 0.0
 
-    # Base relevance from overlap
     relevance = overlap / len(query_words)
 
     # Boost for domain-specific keywords
@@ -1094,6 +1187,51 @@ def _calculate_relevance(context: str, query: str) -> float:
         relevance = min(1.0, relevance + 0.1 * domain_overlap)
 
     return min(1.0, relevance)
+
+
+def select_relevant_parts(
+    context_parts: dict[str, str],
+    query: str,
+    threshold: float,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """
+    Keep the context sources the request needs.
+
+    A source is kept if the request's words point to it (analyze_query) or
+    if enough of the request's words appear in it (_calculate_relevance at or
+    above threshold). When the request points nowhere, hai can't tell what
+    matters, so every source is kept and the token budget decides. The
+    current directory is always kept.
+
+    Returns:
+        tuple: (selected parts, info) where info has 'unsure' (bool),
+            'needs' (sorted source names) and 'dropped' (part names)
+    """
+    needs = analyze_query(query)
+    info: dict[str, Any] = {"unsure": not needs, "needs": sorted(needs), "dropped": []}
+    if threshold <= 0 or not query:
+        return dict(context_parts), info
+    if not needs:
+        # Unsure: keep everything about where the user is and what they just
+        # did. Saved project commands and preferences only come along if the
+        # request shares words with them.
+        selected = {}
+        for key, content in context_parts.items():
+            if key in _ONLY_WHEN_RELEVANT and _calculate_relevance(content, query) < threshold:
+                info["dropped"].append(key)
+            else:
+                selected[key] = content
+        return selected, info
+
+    selected = {}
+    for key, content in context_parts.items():
+        if key == "cwd" or _INTENT_FOR_PART.get(key, key) in needs:
+            selected[key] = content
+        elif _calculate_relevance(content, query) >= threshold:
+            selected[key] = content
+        else:
+            info["dropped"].append(key)
+    return selected, info
 
 
 def _budget_context(
@@ -1147,7 +1285,12 @@ def _budget_context(
                 # Cut at a line boundary, leaving room for the "\n..." marker;
                 # whatever the cut leaves unused stays available.
                 max_chars = remaining_tokens * CHARS_PER_TOKEN - 4
-                cut = content[:max_chars].rsplit("\n", 1)[0] + "\n..."
+                # (+1: a newline right at the limit still ends a whole line)
+                if "\n" not in content[:max_chars + 1]:
+                    # Not even the first line fits; half a line isn't context
+                    dropped.append(key)
+                    continue
+                cut = content[:max_chars + 1].rsplit("\n", 1)[0] + "\n..."
                 # The cut assumes ASCII; text with non-ASCII characters costs
                 # more, so drop lines until it fits.
                 while _estimate_tokens(cut) > remaining_tokens and "\n" in cut[:-4]:
@@ -1166,6 +1309,71 @@ def _budget_context(
         report["dropped"] = dropped
         report["used_tokens"] = sum(_estimate_tokens(v) for v in result.values())
     return result
+
+
+DEFAULT_COLLECTION_TIMEOUT_MS = 500
+
+
+def run_collectors(
+    collectors: dict[str, Any],
+    timeout: float = DEFAULT_COLLECTION_TIMEOUT_MS / 1000,
+    parallel: bool = True,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """
+    Run context collectors (name -> function returning text), side by side.
+
+    In parallel mode each runs in a daemon thread, and hai waits at most
+    `timeout` seconds in all; a source still running then is left out (a
+    daemon thread doesn't keep hai from exiting, and git has its own 5 s
+    limit). Sequential mode (parallel=False, or when a thread can't be
+    started) runs them one after another with no time limit. A collector
+    that raises is skipped. Empty results are dropped.
+
+    Returns:
+        tuple: (results, report) where report has 'timed_out' and 'failed'
+            (names) and 'mode' ('parallel' or 'sequential')
+    """
+    report: dict[str, Any] = {"timed_out": [], "failed": [], "mode": "parallel"}
+    results: dict[str, str] = {}
+    outcomes: dict[str, tuple[bool, Any]] = {}
+
+    def run(name: str, fn: Any) -> None:
+        try:
+            outcomes[name] = (True, fn())
+        except Exception as e:  # a broken source must not break the request
+            outcomes[name] = (False, e)
+
+    started: list[tuple[str, threading.Thread]] = []
+    if parallel and collectors:
+        # Even a single source runs in a thread, so the time limit holds
+        for name, fn in collectors.items():
+            thread = threading.Thread(target=run, args=(name, fn), daemon=True, name=f"hai-{name}")
+            try:
+                thread.start()
+            except RuntimeError:
+                break  # couldn't start more threads: the rest run here
+            started.append((name, thread))
+    started_names = {name for name, _ in started}
+    if len(started) < len(collectors):
+        report["mode"] = "sequential"
+        for name, fn in collectors.items():
+            if name not in started_names:
+                run(name, fn)
+    deadline = time.monotonic() + timeout
+    for name, thread in started:
+        thread.join(max(0.0, deadline - time.monotonic()))
+        if thread.is_alive():
+            report["timed_out"].append(name)
+
+    for name in collectors:
+        if name in report["timed_out"] or name not in outcomes:
+            continue
+        ok, value = outcomes[name]
+        if not ok:
+            report["failed"].append(name)
+        elif value:
+            results[name] = value
+    return results, report
 
 
 def collect_context(
@@ -1224,90 +1432,90 @@ def collect_context(
     except OSError:
         context_parts["cwd"] = "Current directory: unknown"
 
-    # Git context
+    # Sources that touch the disk or run git are collected side by side,
+    # each skipped if it isn't done within collection_timeout_ms (#50)
+    from hai_sh import context as ctx
+
+    def collect_git() -> str:
+        from hai_sh.context_cache import ContextCache, cache_key, git_fingerprint
+
+        # Reused between runs while git's state is unchanged (#51)
+        cwd_now = os.getcwd()
+        cache = ContextCache(ttl_seconds=context_config.get("cache_ttl_seconds", 30))
+        git_context = cache.get_or_compute(
+            "git", cache_key(cwd_now), git_fingerprint(cwd_now), ctx.get_git_context_enhanced
+        )
+        return ctx.format_git_context_enhanced(git_context) if git_context.get("is_git_repo") else ""
+
+    def collect_env() -> str:
+        # Environment, with the shell session: variables and aliases (#40)
+        session = ctx.format_shell_session(
+            ctx.get_session_env_vars(
+                include=context_config.get("env_include"),
+                exclude=context_config.get("env_exclude"),
+            ),
+            ctx.get_shell_aliases() if context_config.get("include_aliases", True) else {},
+            query=query,
+        )
+        return "\n".join(p for p in (ctx.format_env_context(ctx.get_env_context()), session) if p)
+
+    def collect_files() -> str:
+        return ctx.format_file_listing_context(ctx.get_file_listing_context(
+            max_files=file_max_files,
+            max_depth=file_max_depth,
+            show_hidden=file_show_hidden,
+            query=query or None,
+            summary_top=context_config.get("summary_top", 5),
+        ))
+
+    def collect_history() -> str:
+        return ctx.format_shell_history(ctx.get_shell_history(
+            length=history_length,
+            summary_window=context_config.get("history_summary_window", 100),
+            summary_top=context_config.get("summary_top", 5),
+        ))
+
+    collectors = {}
     if include_git:
-        try:
-            from hai_sh.context import get_git_context_enhanced, format_git_context_enhanced
-            git_context = get_git_context_enhanced()
-            if git_context.get("is_git_repo"):
-                formatted_git = format_git_context_enhanced(git_context)
-                context_parts["git"] = formatted_git
-        except ImportError:
-            pass
-        except Exception:
-            pass
-
-    # Environment context
+        collectors["git"] = collect_git
     if include_env:
-        try:
-            from hai_sh.context import get_env_context, format_env_context
-            env_context = get_env_context()
-            formatted_env = format_env_context(env_context)
-            if formatted_env:
-                context_parts["env"] = formatted_env
-        except ImportError:
-            pass
-        except Exception:
-            pass
-
-    # File listing
+        collectors["env"] = collect_env
     if include_files:
-        try:
-            from hai_sh.context import get_file_listing_context, format_file_listing_context
-            files_context = get_file_listing_context(
-                max_files=file_max_files,
-                max_depth=file_max_depth,
-                show_hidden=file_show_hidden,
-                query=query or None,
-            )
-            formatted_files = format_file_listing_context(files_context)
-            if formatted_files:
-                context_parts["files"] = formatted_files
-        except ImportError:
-            pass
-        except Exception:
-            pass
-
-    # Shell history
+        collectors["files"] = collect_files
     if include_history:
-        try:
-            from hai_sh.context import get_shell_history, format_shell_history
-            history_context = get_shell_history(length=history_length)
-            formatted_history = format_shell_history(history_context)
-            if formatted_history:
-                context_parts["shell_history"] = formatted_history
-        except ImportError:
-            pass
-        except Exception:
-            pass
+        collectors["shell_history"] = collect_history
+    collected, collection = run_collectors(
+        collectors,
+        timeout=context_config.get("collection_timeout_ms", DEFAULT_COLLECTION_TIMEOUT_MS) / 1000,
+        parallel=context_config.get("parallel_collection", True),
+    )
+    context_parts.update(collected)
+    if report is not None:
+        report["collection"] = collection
 
     # Memory context
     memory_config = config.get("memory", {})
     memory_enabled = memory_config.get("enabled", True)
 
     if memory_enabled and memory_manager:
-        # Session memory
-        if include_session_memory:
-            session_ctx = memory_manager.session.format_for_context()
-            if session_ctx:
-                context_parts["memory_session"] = session_ctx
-
-        # Directory memory
-        if include_dir_memory:
-            dir_ctx = memory_manager.directory.format_for_context()
-            if dir_ctx:
-                context_parts["memory_dir"] = dir_ctx
-
-    # Apply relevance filtering (skip cwd - always included)
-    if relevance_threshold > 0 and query:
-        filtered_parts = {"cwd": context_parts.get("cwd", "")}
-        for key, content in context_parts.items():
-            if key == "cwd":
+        # A memory store that fails to read is skipped, like any other source.
+        for key, enabled, store in (
+            ("memory_session", include_session_memory, "session"),
+            ("memory_dir", include_dir_memory, "directory"),
+        ):
+            if not enabled:
                 continue
-            relevance = _calculate_relevance(content, query)
-            if relevance >= relevance_threshold:
-                filtered_parts[key] = content
-        context_parts = filtered_parts
+            try:
+                text = getattr(memory_manager, store).format_for_context()
+            except Exception:
+                continue
+            if text:
+                context_parts[key] = text
+
+    # Keep the sources the request needs (all of them when unsure)
+    context_parts, relevance = select_relevant_parts(context_parts, query, relevance_threshold)
+    if report is not None:
+        report["relevance"] = relevance
 
     # Budget context: what fits beside the system prompt, query and reply
     budget = compute_context_budget(config, query)
