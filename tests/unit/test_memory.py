@@ -1017,3 +1017,32 @@ def test_non_ascii_is_written_as_utf8_not_escapes(tmp_path, monkeypatch):
     (path,) = (tmp_path / ".hai" / "sessions").iterdir()
     assert path.stat().st_size < 1_000_000
     assert "\\ud83d" not in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mysql -u root -p" + "Open" + "Sesame42 -e 'SELECT 1'",
+        "docker login -u me -p " + "open" + "sesame42 r.io",
+        "redis-cli -a " + "open" + "sesame42 ping",
+    ],
+)
+def test_commands_the_history_filter_rejects_are_not_stored(command):
+    memory = SessionMemory()
+    memory.add_interaction("explain this", command, "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_a_question_about_passwords_is_still_remembered():
+    memory = SessionMemory()
+    memory.add_interaction("how do I change my password", "passwd", "", True)
+    assert memory.interactions[0]["query"] == "how do I change my password"
+
+
+@pytest.mark.unit
+def test_a_request_holding_a_password_option_is_not_stored():
+    memory = SessionMemory()
+    memory.add_interaction("why does mysql -u root -p" + "Open" + "Sesame42 fail", "", "", True)
+    assert "esame42" not in json.dumps(memory.interactions)

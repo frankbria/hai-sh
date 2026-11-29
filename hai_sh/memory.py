@@ -11,6 +11,7 @@ This module provides a three-tier memory system for maintaining context:
 import fcntl
 import json
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -43,20 +44,29 @@ def _stored_text(text: Optional[str], limit: int) -> str:
 
 
 def _stored_command(command: Optional[str]) -> str:
-    """A command as session memory keeps it: redacted, and not at all if it
-    passes user:password to -u/--user, which the redactor doesn't know."""
-    from hai_sh.context import _has_inline_basic_auth
+    """A command as session memory keeps it: redacted, and not at all if the
+    shell-history filter would reject it (-u user:pass, mysql -p..., --password,
+    keywords), since session memory reaches every prompt."""
+    from hai_sh.context import _is_sensitive_command
 
-    if command and _has_inline_basic_auth(command[:MAX_REDACTED_RESULT_CHARS]):
+    if command and _is_sensitive_command(command[:MAX_REDACTED_RESULT_CHARS]):
         return "(command with credentials not stored)"
     return _stored_text(command[:MAX_REDACTED_RESULT_CHARS] if command else "", MAX_STORED_COMMAND_CHARS)
 
 
-def _stored_query(query: Optional[str]) -> str:
-    """A request as session memory keeps it; not at all if it holds -u user:pass."""
-    from hai_sh.context import _has_inline_basic_auth
+def _request_holds_password(query: str) -> bool:
+    """A request quoting a command with a password option. Unlike commands,
+    keywords alone don't count: "how do I change my password" is fine."""
+    from hai_sh.context import _has_inline_basic_auth, _has_password_option
 
-    if query and _has_inline_basic_auth(query[:MAX_REDACTED_RESULT_CHARS]):
+    if _has_inline_basic_auth(query) or _has_password_option(query):
+        return True
+    return bool(re.search(r"-p\S+", query) and "mysql" in query.lower())
+
+
+def _stored_query(query: Optional[str]) -> str:
+    """A request as session memory keeps it; not at all if it holds a password."""
+    if query and _request_holds_password(query[:MAX_REDACTED_RESULT_CHARS]):
         return "(request with credentials not stored)"
     return _stored_text(query[:MAX_REDACTED_RESULT_CHARS] if query else "", MAX_STORED_QUERY_CHARS)
 
