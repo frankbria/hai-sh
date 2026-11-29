@@ -814,6 +814,15 @@ Git: feature-branch, 3 uncommitted changes, 2 staged files
 
 ---
 
+### `parallel_collection`, `collection_timeout_ms`
+
+hai collects git state, the file listing, shell history and environment side
+by side, and waits at most `collection_timeout_ms` (default 500) for them. A
+source that takes longer (a huge repository, a slow network filesystem) is
+left out of that request rather than holding it up; `hai --debug` names it.
+`parallel_collection: false` collects them one after another, with no time
+limit.
+
 ### `cache_ttl_seconds`
 
 **Type**: `integer` (0-3600)
