@@ -784,6 +784,8 @@ def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[di
         w for w in re.findall(r"\w+", query_lower)
         if len(w) >= 3 and w not in _QUERY_STOPWORDS
     ]
+    # Words that look like file names ("logs.txt", "src/app.py") match whole
+    dotted = re.findall(r"\w[\w-]*(?:[./]\w[\w-]*)+", query_lower)
     scored_files = []
 
     for file_info in files:
@@ -798,6 +800,9 @@ def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[di
             score = 100
         else:
             is_file = file_info.get('type') != 'dir'
+            for name_word in dotted:
+                if name_word in name_lower:
+                    score += 50
             for word in words:
                 extensions = _QUERY_EXTENSIONS.get(word)
                 if extensions:
@@ -816,9 +821,10 @@ def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[di
     if not scored_files:
         return list(files)
 
-    # When the whole query names files, files sharing just one word with it
-    # (secrets.json for "config.json") aren't what was asked for.
-    if any(score >= 100 for score, _ in scored_files):
+    # When the whole query is a file name that matches, files sharing just
+    # one word with it (secrets.json for "config.json") aren't what was asked
+    # for. A plain word ("python") may also mean a type, so all matches stay.
+    if re.search(r"[./]", query_lower) and any(score >= 100 for score, _ in scored_files):
         scored_files = [(score, f) for score, f in scored_files if score >= 100]
 
     # Sort by score descending; Python's sort is stable, so ties keep the
@@ -1024,7 +1030,9 @@ def format_file_listing_context(context: dict[str, Any]) -> str:
         lines.append(f"Files in {directory} ({total_count} items):")
 
     # List files
-    if not files:
+    if not files and context.get("scan_limited"):
+        lines.append("  (no visible entries among the first scanned; there are more)")
+    elif not files:
         lines.append("  (empty)")
     else:
         for file_info in files:

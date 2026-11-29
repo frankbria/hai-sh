@@ -1576,3 +1576,26 @@ def test_whole_query_match_excludes_files_sharing_only_one_word():
     files = [{'name': n, 'type': 'file'} for n in ["config.json", "secrets.json"]]
     result = _filter_files_by_relevance(files, "config.json", 20)
     assert [f['name'] for f in result] == ["config.json"]
+
+
+@pytest.mark.unit
+def test_bare_language_word_keeps_its_files():
+    files = [{'name': 'python', 'type': 'dir'}, {'name': 'main.py', 'type': 'file'}]
+    result = _filter_files_by_relevance(files, "python", 20)
+    assert {f['name'] for f in result} == {"python", "main.py"}
+
+
+@pytest.mark.unit
+def test_dotted_word_in_a_request_matches_that_file_first():
+    files = [{'name': n, 'type': 'file'} for n in ["app.log", "logs.txt"]]
+    result = _filter_files_by_relevance(files, "show me logs.txt", 1)
+    assert [f['name'] for f in result] == ["logs.txt"]
+
+
+@pytest.mark.unit
+def test_capped_scan_of_hidden_entries_is_not_called_empty():
+    context = {"directory": "/p", "files": [], "total_count": 0, "truncated": True,
+               "scan_limited": True, "matched_count": None}
+    formatted = format_file_listing_context(context)
+    assert "(empty)" not in formatted
+    assert "no visible entries among the first scanned" in formatted
