@@ -120,7 +120,9 @@ def _read_key(path: Path) -> Optional[bytes]:
 
 
 # hai's private files in ~/.hai, for a dotfiles repository rooted at home
-_HAI_DIR_PRIVATE = ("memory.key", "sessions/", ".sessions.lock", "preferences.json", ".last_cleanup", "cache/")
+_HAI_DIR_PRIVATE = (
+    "memory.key", ".tmp-key-*", "sessions/", ".sessions.lock", "preferences.json", ".last_cleanup", "cache/",
+)
 
 
 def _ignore_private_files(hai_dir: Path) -> bool:
