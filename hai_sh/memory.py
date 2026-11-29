@@ -144,6 +144,8 @@ def _ignore_private_files(hai_dir: Path) -> None:
                 if not rule or rule.startswith("#"):
                     continue
                 pattern = rule.lstrip("!").lstrip("/")
+                if pattern.startswith("**/"):
+                    pattern = pattern[3:]
                 for private in _HAI_DIR_PRIVATE:
                     # "name/" matches only a directory, never a file
                     if pattern.endswith("/") and not private.endswith("/"):
@@ -551,8 +553,10 @@ class DirectoryMemory:
     def _tracked_by_git(directory: Path, relative: str) -> bool:
         """True if git tracks the path (in the index, even if deleted)."""
         try:
-            # The project's normal index, whatever GIT_INDEX_FILE says
-            env = {k: v for k, v in os.environ.items() if k != "GIT_INDEX_FILE"}
+            # The project's own repository and normal index, whatever the
+            # GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE overrides say
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
             result = subprocess.run(
                 ["git", "ls-files", "--error-unmatch", "--", relative],
                 cwd=directory, capture_output=True, timeout=5, env=env,

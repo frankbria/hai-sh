@@ -1641,7 +1641,7 @@ def test_a_negated_key_rule_in_the_home_gitignore_is_overridden(tmp_path, monkey
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("negation", ["!*.key", "!memory.*", "!*"])
+@pytest.mark.parametrize("negation", ["!*.key", "!memory.*", "!*", "!**/memory.key"])
 def test_a_wildcard_negation_in_the_home_gitignore_is_overridden(tmp_path, monkeypatch, negation):
     from hai_sh.memory import _memory_key
 
@@ -1676,4 +1676,9 @@ def test_tracking_check_ignores_an_alternate_index(tmp_path, monkeypatch):
     (repo / ".hai" / "context.json").write_text("{}")
     subprocess.run(["git", "add", "-f", ".hai/context.json"], cwd=repo, check=True)
     monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "empty-index"))
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=other, check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
     assert DM._tracked_by_git(repo, ".hai/context.json") is True
