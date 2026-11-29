@@ -1042,7 +1042,10 @@ def budget_warnings(report: dict[str, Any], debug: bool = False) -> list[str]:
         relevance = report.get("relevance")
         if relevance:
             if relevance.get("unsure"):
-                lines.append("Debug: relevance: no clear need in the request, keeping all context")
+                line = "Debug: relevance: no clear need in the request, keeping all context"
+                if relevance.get("dropped"):
+                    line += f" but unrelated saved memory ({', '.join(relevance['dropped'])})"
+                lines.append(line)
             else:
                 line = f"Debug: relevance: request needs: {', '.join(relevance.get('needs', []))}"
                 if relevance.get("dropped"):
@@ -1097,6 +1100,9 @@ _INTENT_FOR_PART = {
     "memory_dir": "shell_history",
     "memory_prefs": "shell_history",
 }
+
+# Saved memory that an unsure request gets only when it shares words with it
+_ONLY_WHEN_RELEVANT = frozenset({"memory_dir", "memory_prefs"})
 
 # A file pattern or extension in the request (*.py, .log) means files.
 _FILE_PATTERN = re.compile(r"(?:^|\s)(?:\*|\w*)\.[A-Za-z0-9]{1,5}\b")
@@ -1191,8 +1197,19 @@ def select_relevant_parts(
     """
     needs = analyze_query(query)
     info: dict[str, Any] = {"unsure": not needs, "needs": sorted(needs), "dropped": []}
-    if threshold <= 0 or not query or not needs:
+    if threshold <= 0 or not query:
         return dict(context_parts), info
+    if not needs:
+        # Unsure: keep everything about where the user is and what they just
+        # did. Saved project commands and preferences only come along if the
+        # request shares words with them.
+        selected = {}
+        for key, content in context_parts.items():
+            if key in _ONLY_WHEN_RELEVANT and _calculate_relevance(content, query) < threshold:
+                info["dropped"].append(key)
+            else:
+                selected[key] = content
+        return selected, info
 
     selected = {}
     for key, content in context_parts.items():
@@ -1256,11 +1273,12 @@ def _budget_context(
                 # Cut at a line boundary, leaving room for the "\n..." marker;
                 # whatever the cut leaves unused stays available.
                 max_chars = remaining_tokens * CHARS_PER_TOKEN - 4
-                if "\n" not in content[:max_chars]:
+                # (+1: a newline right at the limit still ends a whole line)
+                if "\n" not in content[:max_chars + 1]:
                     # Not even the first line fits; half a line isn't context
                     dropped.append(key)
                     continue
-                cut = content[:max_chars].rsplit("\n", 1)[0] + "\n..."
+                cut = content[:max_chars + 1].rsplit("\n", 1)[0] + "\n..."
                 # The cut assumes ASCII; text with non-ASCII characters costs
                 # more, so drop lines until it fits.
                 while _estimate_tokens(cut) > remaining_tokens and "\n" in cut[:-4]:

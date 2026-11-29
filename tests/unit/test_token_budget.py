@@ -289,3 +289,11 @@ def test_a_first_line_that_does_not_fit_is_left_out_not_cut():
     budgeted = _budget_context(parts, 60, report=report)
     assert "shell_history" not in budgeted
     assert report["dropped"] == ["shell_history"]
+
+
+@pytest.mark.unit
+def test_first_line_that_fits_exactly_is_kept():
+    # 21 tokens left: a 59-char line + "\n..." is 63 chars = 21 tokens.
+    parts = {"shell_history": "h" * 59 + "\n" + "more" * 100}
+    budgeted = _budget_context(parts, 21)
+    assert budgeted == {"shell_history": "h" * 59 + "\n..."}

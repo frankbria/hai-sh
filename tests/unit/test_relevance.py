@@ -132,3 +132,16 @@ def test_collect_context_applies_relevance_and_reports_it(tmp_path, monkeypatch)
     assert "files" in context and "env" not in context
     assert report["relevance"]["needs"] == ["files"]
     assert "env" in report["relevance"]["dropped"]
+
+
+@pytest.mark.unit
+def test_unsure_request_keeps_project_memory_only_if_it_overlaps():
+    parts = dict(PARTS, memory_dir="Project: proj\nCommon commands:\n  - make deploy")
+    selected, info = select_relevant_parts(parts, "what time is it", threshold=0.3)
+    assert "memory_dir" not in selected
+    assert "memory_dir" in info["dropped"]
+    assert info["unsure"] is True
+    assert {"git", "files", "env", "shell_history", "memory_session"} <= set(selected)
+
+    selected, _ = select_relevant_parts(parts, "how do I deploy", threshold=0.3)
+    assert "memory_dir" in selected
