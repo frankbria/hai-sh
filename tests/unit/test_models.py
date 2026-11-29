@@ -988,3 +988,17 @@ def test_the_lock_is_held_during_a_write(tmp_path):
         assert t.is_alive()  # still waiting for the lock
     t.join(2)
     assert not t.is_alive()
+
+
+def test_a_symlinked_config_locks_the_real_directory(tmp_path):
+    real_dir = tmp_path / "dotfiles"
+    real_dir.mkdir()
+    (real_dir / "config.yaml").write_text("provider: ollama\n")
+    link_dir = tmp_path / "home" / ".hai"
+    link_dir.mkdir(parents=True)
+    (link_dir / "config.yaml").symlink_to(real_dir / "config.yaml")
+    with m.config_lock(link_dir / "config.yaml"):
+        t = _threading.Thread(target=lambda: m.config_lock(real_dir / "config.yaml").__enter__(), daemon=True)
+        t.start()
+        t.join(0.2)
+        assert t.is_alive()  # both names wait for the same lock

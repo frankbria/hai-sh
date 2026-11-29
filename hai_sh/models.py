@@ -642,7 +642,10 @@ def config_lock(config_path: Path):
     """
     config_path = Path(config_path)
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(config_path.parent), os.O_RDONLY)
+    # The directory of the real file, so a dotfiles symlink and its target
+    # share one lock
+    real_dir = Path(os.path.realpath(str(config_path))).parent
+    fd = os.open(str(real_dir), os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
