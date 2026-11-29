@@ -74,7 +74,8 @@ def test_calculate_relevance_no_match():
 def test_calculate_relevance_partial_match():
     """Test relevance with partial matching terms."""
     context = "the current directory contains files"
-    query = "show files in directory"
+    # Stopwords ("in", "the") don't count, so half the meaningful words match.
+    query = "list files in the build directory"
     relevance = _calculate_relevance(context, query)
     assert 0.2 <= relevance <= 0.8
 
