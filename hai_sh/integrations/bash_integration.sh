@@ -45,6 +45,13 @@ _hai_has_gum() {
     [[ "$_HAI_HAS_GUM" == "1" ]]
 }
 
+# Shell aliases exist only inside this shell, so hai (a separate process)
+# can't see them. Pass them in HAI_SHELL_ALIASES on every hai run: typed
+# directly (this wrapper) or from the key binding. hai filters out any that
+# look like they hold a secret, and shows only a few to the model.
+_hai_aliases() { alias 2>/dev/null | head -c 16384; }
+hai() { HAI_SHELL_ALIASES="$(_hai_aliases)" command hai "$@"; }
+
 # Helper function to parse JSON response from hai --suggest-only
 _hai_parse_json() {
     local json="$1"
@@ -233,7 +240,8 @@ _hai_trigger() {
     local json_response
     echo ""
     if _hai_has_gum; then
-        json_response=$(gum spin --spinner dot --title "hai is thinking..." \
+        json_response=$(HAI_SHELL_ALIASES="$(_hai_aliases)" \
+            gum spin --spinner dot --title "hai is thinking..." \
             -- hai --suggest-only "$query" 2>/dev/null)
         local exit_code=$?
     else

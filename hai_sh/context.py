@@ -9,6 +9,7 @@ environment to provide to the LLM, including:
 - Shell history
 """
 
+import fnmatch
 import os
 import re
 import shlex
@@ -695,6 +696,113 @@ def format_env_context(context: dict[str, Any]) -> str:
     if context.get("missing"):
         lines.append(f"Missing: {', '.join(context['missing'])}")
 
+    return "\n".join(lines)
+
+
+# ============================================================================
+# Shell Session Context (aliases, session variables)
+# ============================================================================
+
+# Variables that say something about the session and are safe to show.
+DEFAULT_SESSION_ENV_INCLUDE = [
+    "VIRTUAL_ENV", "CONDA_DEFAULT_ENV", "PYENV_VERSION", "NODE_ENV", "NVM_BIN",
+    "GOPATH", "JAVA_HOME", "EDITOR", "VISUAL", "PAGER", "LANG", "TERM",
+    "TMUX", "SSH_CONNECTION", "KUBECONFIG", "DOCKER_HOST",
+]
+SESSION_VALUE_MAX_CHARS = 100
+ALIASES_MAX_INPUT_CHARS = 16 * 1024
+
+_ALIAS_LINE = re.compile(r"^(?:alias\s+)?([^=\s]+)=(.*)$")
+
+
+def get_shell_aliases(raw: Optional[str] = None) -> dict[str, str]:
+    """
+    The user's shell aliases, from the output of `alias`.
+
+    hai runs as its own process and can't see the shell's aliases, so the
+    bash and zsh integrations pass that output in HAI_SHELL_ALIASES. Both
+    formats are read: bash's `alias ll='ls -l'` and zsh's `ll='ls -l'`.
+    Aliases whose value looks like it holds a secret are left out.
+
+    Args:
+        raw: Output of `alias` (default: $HAI_SHELL_ALIASES)
+
+    Returns:
+        dict: Alias name -> value
+    """
+    if raw is None:
+        raw = os.environ.get("HAI_SHELL_ALIASES", "")
+    aliases: dict[str, str] = {}
+    for line in raw[:ALIASES_MAX_INPUT_CHARS].splitlines():
+        match = _ALIAS_LINE.match(line.strip())
+        if not match:
+            continue
+        name, value = match.groups()
+        try:
+            words = shlex.split(value)
+            value = words[0] if len(words) == 1 else value
+        except ValueError:
+            continue
+        if value and not _is_sensitive_command(value):
+            aliases[name] = value
+    return aliases
+
+
+def get_session_env_vars(
+    include: Optional[list[str]] = None,
+    exclude: Optional[list[str]] = None,
+) -> dict[str, str]:
+    """
+    Exported variables that describe this shell session (virtualenv, editor,
+    language, ...): names matching an `include` glob and no `exclude` glob,
+    never a sensitive one (is_sensitive_env_var). Values are cut to 100
+    characters and redacted.
+
+    Args:
+        include: Glob patterns of names to show (default:
+            DEFAULT_SESSION_ENV_INCLUDE)
+        exclude: Glob patterns of names never to show
+
+    Returns:
+        dict: Name -> value
+    """
+    include = DEFAULT_SESSION_ENV_INCLUDE if include is None else include
+    exclude = exclude or []
+    found = {}
+    for name, value in sorted(os.environ.items()):
+        if not any(fnmatch.fnmatchcase(name, pattern) for pattern in include):
+            continue
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in exclude):
+            continue
+        if is_sensitive_env_var(name) or not value:
+            continue
+        value = redact_sensitive_output(value)
+        if len(value) > SESSION_VALUE_MAX_CHARS:
+            value = value[:SESSION_VALUE_MAX_CHARS] + "..."
+        found[name] = value
+    return found
+
+
+def format_shell_session(
+    session_vars: dict[str, str],
+    aliases: dict[str, str],
+    query: str = "",
+    max_aliases: int = 10,
+) -> str:
+    """
+    Session variables and a few aliases for the prompt. Aliases the request
+    mentions come first; the list is capped to keep the prompt small.
+    """
+    lines = []
+    if session_vars:
+        lines.append("Session: " + ", ".join(f"{k}={v}" for k, v in session_vars.items()))
+    if aliases:
+        words = set(re.findall(r"[\w.-]+", query.lower()))
+        ranked = sorted(aliases, key=lambda n: (n.lower() not in words, n))
+        shown = ranked[:max_aliases]
+        items = ", ".join(f"{n}='{aliases[n]}'" for n in shown)
+        more = f" (+{len(aliases) - len(shown)} more)" if len(aliases) > len(shown) else ""
+        lines.append(f"Aliases (only in your shell, not in commands hai runs): {items}{more}")
     return "\n".join(lines)
 
 

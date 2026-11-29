@@ -1,0 +1,117 @@
+"""Shell session context: aliases and session variables (#40)."""
+
+import time
+
+import pytest
+
+from hai_sh.context import format_shell_session, get_shell_aliases, get_session_env_vars
+
+
+BASH_ALIASES = "alias gst='git status --short'\nalias ll='ls -alF'\nalias l='ls -CF'\n"
+ZSH_ALIASES = "gst='git status --short'\nll='ls -alF'\nrun-help=man\n"
+
+
+@pytest.mark.unit
+def test_bash_alias_output_is_parsed():
+    assert get_shell_aliases(BASH_ALIASES) == {"gst": "git status --short", "ll": "ls -alF", "l": "ls -CF"}
+
+
+@pytest.mark.unit
+def test_zsh_alias_output_is_parsed():
+    assert get_shell_aliases(ZSH_ALIASES) == {"gst": "git status --short", "ll": "ls -alF", "run-help": "man"}
+
+
+@pytest.mark.unit
+def test_quoted_quotes_in_alias_values():
+    raw = "alias say='echo '\\''hi'\\'''\n"
+    assert get_shell_aliases(raw) == {"say": "echo 'hi'"}
+
+
+@pytest.mark.unit
+def test_aliases_come_from_the_environment_by_default(monkeypatch):
+    monkeypatch.setenv("HAI_SHELL_ALIASES", BASH_ALIASES)
+    assert "gst" in get_shell_aliases()
+    monkeypatch.delenv("HAI_SHELL_ALIASES")
+    assert get_shell_aliases() == {}
+
+
+@pytest.mark.unit
+def test_aliases_holding_secrets_are_left_out():
+    raw = (
+        "alias deploy='curl -u admin:" + "open" + "sesame42 https://x'\n"
+        "alias tok='export GITHUB_TOKEN=ghp_" + "a" * 36 + "'\n"
+        "alias ok='make test'\n"
+    )
+    assert get_shell_aliases(raw) == {"ok": "make test"}
+
+
+@pytest.mark.unit
+def test_huge_alias_list_is_capped():
+    raw = "".join(f"alias a{i}='echo {i}'\n" for i in range(5000))
+    aliases = get_shell_aliases(raw)
+    assert 0 < len(aliases) < 5000
+
+
+@pytest.mark.unit
+def test_session_variables_follow_include_and_exclude(monkeypatch):
+    monkeypatch.setenv("VIRTUAL_ENV", "/home/u/proj/.venv")
+    monkeypatch.setenv("NODE_ENV", "development")
+    monkeypatch.setenv("MY_APP_MODE", "dev")
+    monkeypatch.setenv("MY_APP_TOKEN", "x" * 30)
+
+    default = get_session_env_vars()
+    assert default["VIRTUAL_ENV"] == "/home/u/proj/.venv"
+    assert "MY_APP_MODE" not in default
+
+    custom = get_session_env_vars(include=["MY_APP_*", "NODE_ENV"], exclude=["NODE_*"])
+    assert custom == {"MY_APP_MODE": "dev"}  # MY_APP_TOKEN is sensitive
+
+
+@pytest.mark.unit
+def test_long_session_values_are_cut(monkeypatch):
+    monkeypatch.setenv("VIRTUAL_ENV", "/v" * 200)
+    assert len(get_session_env_vars()["VIRTUAL_ENV"]) <= 103
+
+
+@pytest.mark.unit
+def test_format_prefers_aliases_the_request_mentions():
+    aliases = {f"a{i}": f"echo {i}" for i in range(30)}
+    aliases["gst"] = "git status --short"
+    text = format_shell_session({"VIRTUAL_ENV": "/v"}, aliases, query="what does gst do", max_aliases=5)
+    assert "Session: VIRTUAL_ENV=/v" in text
+    assert "gst='git status --short'" in text
+    assert text.count("='") <= 5
+    assert "(+26 more)" in text
+    assert "only in your shell" in text
+
+
+@pytest.mark.unit
+def test_format_is_empty_without_anything():
+    assert format_shell_session({}, {}, query="x") == ""
+
+
+@pytest.mark.unit
+def test_collection_is_fast():
+    raw = "".join(f"alias a{i}='echo {i} && ls -la /tmp'\n" for i in range(300))
+    start = time.perf_counter()
+    get_shell_aliases(raw)
+    get_session_env_vars()
+    assert (time.perf_counter() - start) * 1000 < 50
+
+
+@pytest.mark.unit
+def test_collect_context_includes_aliases_and_session_vars(monkeypatch, tmp_path):
+    from hai_sh.prompt import collect_context
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HAI_SHELL_ALIASES", BASH_ALIASES)
+    monkeypatch.setenv("VIRTUAL_ENV", "/home/u/.venv")
+    config = {"context": {"include_git_state": False, "include_history": False,
+                          "include_file_listing": False, "context_relevance_threshold": 0.0}}
+    env_text = collect_context(config=config, query="what does gst do")["env"]["formatted"]
+    assert "gst='git status --short'" in env_text
+    assert "VIRTUAL_ENV=/home/u/.venv" in env_text
+
+    config["context"]["include_aliases"] = False
+    env_text = collect_context(config=config, query="what does gst do")["env"]["formatted"]
+    assert "gst=" not in env_text

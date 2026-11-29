@@ -24,11 +24,12 @@ SHELLS = ["bash", "zsh"]
 pytestmark = pytest.mark.integration
 
 
-def shell_script(shell: str, line: str) -> str:
+def shell_script(shell: str, line: str, prelude: str = "") -> str:
     quoted = line.replace("'", "'\\''")
     if shell == "bash":
         return (
             f"source {INTEGRATIONS / 'bash_integration.sh'} 2>/dev/null\n"
+            f"{prelude}"
             f"READLINE_LINE='{quoted}'; READLINE_POINT=${{#READLINE_LINE}}\n"
             "_hai_trigger; rc=$?\n"
             'printf "\\n<<RC=%s>>\\n<<LINE=%s>>\\n" "$rc" "$READLINE_LINE"\n'
@@ -37,6 +38,7 @@ def shell_script(shell: str, line: str) -> str:
     return (
         "zle() { :; }; bindkey() { :; }\n"
         f"source {INTEGRATIONS / 'zsh_integration.sh'}\n"
+        f"{prelude}"
         f"BUFFER='{quoted}'; CURSOR=${{#BUFFER}}\n"
         "_hai_trigger_widget; rc=$?\n"
         'printf "\\n<<RC=%s>>\\n<<LINE=%s>>\\n" "$rc" "$BUFFER"\n'
@@ -83,7 +85,7 @@ def env(tmp_path, fake):
     return e
 
 
-def run_binding(shell: str, line: str, env: dict):
+def run_binding(shell: str, line: str, env: dict, prelude: str = ""):
     exe = shutil.which(shell)
     if exe is None:
         pytest.skip(f"{shell} is not installed")
@@ -92,7 +94,7 @@ def run_binding(shell: str, line: str, env: dict):
     args = [exe, "--norc", "--noprofile"] if shell == "bash" else [exe, "-f"]
     proc = subprocess.run(
         args,
-        input=shell_script(shell, line),
+        input=shell_script(shell, line, prelude),
         capture_output=True,
         text=True,
         env=env,
@@ -150,3 +152,38 @@ def test_command_with_quotes_lands_on_the_prompt(shell, fake, env):
     assert rc == "0", out
     assert line == '\\grep -rn "TODO" .', out
     assert 'Finds "TODO" lines.' in out
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_shell_aliases_reach_the_prompt(shell, fake, env):
+    """A child process can't see aliases; the binding passes them to hai (#40)."""
+    fake.installed["gemma4:e2b"] = 1
+    script_alias = "alias gst='git status --short'\n"
+    env = dict(env)
+    out, rc, line = run_binding(shell, "@hai what does gst do", env, prelude=script_alias)
+    assert rc == "0", out
+    prompts = [r.get("prompt", "") + r.get("system", "") for r in fake.generate_payloads]
+    assert any("gst='git status --short'" in p for p in prompts), prompts
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_hai_wrapper_passes_aliases_when_run_directly(shell, env):
+    """Typing `hai ...` in an integrated shell runs the wrapper function."""
+    exe = shutil.which(shell)
+    if exe is None:
+        pytest.skip(f"{shell} is not installed")
+    integ = INTEGRATIONS / f"{shell}_integration.sh"
+    stub = Path(env["HOME"]) / "showenv"
+    stub.mkdir()
+    (stub / "hai").write_text('#!/bin/sh\nprintf "%s" "$HAI_SHELL_ALIASES"\n')
+    (stub / "hai").chmod(0o755)
+    stubs = "zle() { :; }; bindkey() { :; }\n" if shell == "zsh" else ""
+    script = (
+        f"{stubs}source {integ} 2>/dev/null\n"
+        "alias gst='git status --short'\n"
+        "hai anything\n"
+    )
+    e = dict(env, PATH=str(stub) + os.pathsep + env["PATH"])
+    args = [exe, "--norc", "--noprofile"] if shell == "bash" else [exe, "-f"]
+    proc = subprocess.run(args, input=script, capture_output=True, text=True, env=e, timeout=30)
+    assert "gst=" in proc.stdout and "git status --short" in proc.stdout, proc.stdout + proc.stderr
