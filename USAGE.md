@@ -8,6 +8,7 @@ Practical examples and tutorial for using hai-sh, your AI-powered terminal assis
 - [Invocation Methods](#invocation-methods)
 - [Understanding Dual-Layer Output](#understanding-dual-layer-output)
 - [Asking Questions vs Requesting Commands](#asking-questions-vs-requesting-commands)
+- [What hai Knows When It Answers](#what-hai-knows-when-it-answers)
 - [Example Categories](#example-categories)
   - [File Operations](#file-operations)
   - [Git Workflows](#git-workflows)
@@ -502,6 +503,85 @@ Confidence: 95% [█████████·]
 ```
 
 ---
+
+## What hai Knows When It Answers
+
+Each request goes to the model with a short description of where you are, so
+"undo my last commit" or "delete the build folder" needs no extra detail.
+What's included depends on the request:
+
+| Source | Example of what the model sees | Included when |
+|---|---|---|
+| Directory | `Current directory: /home/you/project` | always |
+| Git | branch, ahead/behind, staged/unstaged/untracked files (five each), the newest three stashes, recent commits | the request mentions git words (branch, commit, stash, changes, ...) |
+| Files | the directory's entries, those the request names first (`*.py`, "python files") | the request is about files (list, find, delete, size, ...) |
+| Shell history | your last 10 commands, repeats folded (`git status (×3)`), plus `Earlier (100 commands): git 34, pytest 12, ...` | "again", "last", "previous", "undo", ... |
+| Environment | user, shell, `PATH`, session variables (`VIRTUAL_ENV`, `EDITOR`, ...), up to ten of your aliases | env, path, version, alias, ... |
+| Session memory | this terminal's recent hai requests and what hai suggested | always |
+
+When a request doesn't point anywhere ("what time is it in Tokyo?"), hai
+keeps all of it and lets the size limit decide.
+
+### Follow-up requests
+
+hai remembers what you asked in the current terminal, so you can build on
+the last answer:
+
+```bash
+hai "find files over 100MB in this project"
+# for example: find . -type f -size +100M
+hai "now only the biggest one"
+# for example: find . -type f -size +100M -exec ls -s {} + | sort -n | tail -1
+```
+
+Each terminal tab or tmux pane has its own memory; a new terminal starts
+fresh, and a terminal idle for an hour forgets (see
+[Memory Settings](CONFIGURATION.md#memory-settings)).
+
+### Your aliases
+
+With the shell integration installed (`hai-install-shell`), hai sees your
+aliases and can explain or use them:
+
+```bash
+alias gst='git status --short'
+hai "what does gst do?"
+```
+
+Commands hai runs itself use a plain shell, so it writes out the full
+command rather than the alias.
+
+### Seeing what hai sent
+
+`hai --debug` shows how the context was chosen and sized:
+
+```
+Debug: context budget 131/1501 tokens (window 4096, reply 1024, instructions 1360, request 7)
+Debug: relevance: request needs: git; dropped: env, files, shell_history
+```
+
+### What never leaves your machine
+
+hai filters before anything reaches the model:
+
+- **Secrets**: API keys, tokens, passwords, private keys, `user:pass@` URLs,
+  `curl -u user:pass` and similar are removed from history, aliases,
+  session variables, git messages and command output.
+- **Sensitive variables**: names like `*_TOKEN`, `*_KEY`, `AWS_*` are never
+  sent, even if you ask for them in `env_include`.
+- **Size**: the prompt is sized to the model's window, so a small local
+  model never gets more than it can read.
+
+To send less, turn sources off in `~/.hai/config.yaml`:
+
+```yaml
+context:
+  include_history: false
+  include_file_listing: false
+  include_aliases: false
+memory:
+  session_enabled: false
+```
 
 ## Example Categories
 

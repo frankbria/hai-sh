@@ -1656,6 +1656,37 @@ echo $OPENAI_API_KEY
 
 ---
 
+### Issue: hai doesn't remember my last request
+
+- Session memory is per terminal: a new tab or tmux pane starts empty.
+- A terminal idle for `memory.session_timeout_minutes` (60) forgets.
+- Check `memory.enabled` and `memory.session_enabled` are `true`.
+
+### Issue: hai doesn't know my aliases
+
+Aliases come from the shell integration. Run `hai-install-shell` again (the
+copy in `~/.hai/` isn't updated by pip), open a new shell, and check
+`context.include_aliases` isn't `false`. Aliases that look like they hold a
+password are left out on purpose.
+
+### Issue: git status in the answer is out of date
+
+hai reuses git context for `context.cache_ttl_seconds` (30) unless HEAD, the
+index, a stash or the directory changed. Editing a tracked file isn't seen
+until that time is up; set `cache_ttl_seconds: 0` to turn the cache off.
+
+### Warning: "... don't fit the model's context window"
+
+hai's instructions, your request and the reply don't fit the model's window.
+Raise `providers.ollama.options.num_ctx` (for example `8192`), or shorten
+the request. See [`max_context_tokens`](#max_context_tokens).
+
+### Warning: "Config: context.X is not valid"
+
+The value is out of range or of the wrong type; hai used the nearest allowed
+value or the default, as the message says. Fix it in `~/.hai/config.yaml`.
+"unknown setting" usually means a typo in the key.
+
 ### Getting Help
 
 For configuration issues:
