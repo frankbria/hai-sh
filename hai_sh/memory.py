@@ -267,8 +267,15 @@ def _write_private_json(path: Path, data: dict[str, Any]) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            # UTF-8, not \u escapes: an emoji stays 4 bytes instead of 12
-            json.dump(data, f, ensure_ascii=False)
+            # UTF-8, not \u escapes: an emoji stays 4 bytes instead of 12.
+            # A lone surrogate (from a file an older hai wrote) can't be
+            # UTF-8, so then fall back to escapes.
+            try:
+                text = json.dumps(data, ensure_ascii=False)
+                text.encode("utf-8")
+            except UnicodeEncodeError:
+                text = json.dumps(data)
+            f.write(text)
         os.replace(tmp, path)
     except BaseException:
         try:

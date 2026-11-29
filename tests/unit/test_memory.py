@@ -1928,3 +1928,30 @@ def test_project_memory_skips_secret_assignments():
     memory.add_pattern("DB_PASS=" + "abc12" + " ./migrate.sh")
     memory.add_pattern("make test")
     assert memory.patterns == ["make test"]
+
+
+@pytest.mark.unit
+def test_a_lone_surrogate_from_an_old_file_still_saves(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / "preferences.json").write_text(
+        '{"command_patterns": {"echo \\ud800": 1}, "style_preferences": {}, "frequent_operations": []}'
+    )
+    prefs = PersistentPreferences()
+    prefs.load()
+    prefs.save()  # must not raise
+    assert json.loads((tmp_path / ".hai" / "preferences.json").read_text())["command_patterns"]
+
+
+@pytest.mark.unit
+def test_session_only_saves_run_the_due_cleanup(tmp_path, monkeypatch):
+    from hai_sh.__main__ import _remember_in_session
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    manager = MemoryManager()
+    manager.load_all()
+    calls = []
+    monkeypatch.setattr(manager, "cleanup_old_memory", lambda: calls.append(1))
+    _remember_in_session(manager, "q", "ls")
+    assert calls == [1]
