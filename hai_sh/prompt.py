@@ -1089,7 +1089,7 @@ QUERY_INTENTS: dict[str, frozenset] = {
     """.split()),
     "env": frozenset("""
         env environment variable variables path shell user username home
-        version versions installed hostname
+        version versions installed hostname alias aliases virtualenv venv
     """.split()),
 }
 
@@ -1380,12 +1380,27 @@ def collect_context(
         except Exception:
             pass
 
-    # Environment context
+    # Environment context, with the shell session (variables, aliases)
     if include_env:
         try:
-            from hai_sh.context import get_env_context, format_env_context
+            from hai_sh.context import (
+                format_env_context,
+                format_shell_session,
+                get_env_context,
+                get_session_env_vars,
+                get_shell_aliases,
+            )
             env_context = get_env_context()
             formatted_env = format_env_context(env_context)
+            session = format_shell_session(
+                get_session_env_vars(
+                    include=context_config.get("env_include"),
+                    exclude=context_config.get("env_exclude"),
+                ),
+                get_shell_aliases() if context_config.get("include_aliases", True) else {},
+                query=query,
+            )
+            formatted_env = "\n".join(p for p in (formatted_env, session) if p)
             if formatted_env:
                 context_parts["env"] = formatted_env
         except ImportError:
