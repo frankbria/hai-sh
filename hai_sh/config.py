@@ -8,20 +8,27 @@ applying defaults, and validating settings.
 import os
 import re
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import yaml
 
 from hai_sh.init import get_config_path, init_hai_directory
 
-try:
-    from hai_sh.schema import HaiConfig, validate_config_dict
+# pydantic takes ~0.1 s to import; the schema loads when a config is
+# validated, not whenever hai starts (#56).
+import importlib.util as _importlib_util
 
-    PYDANTIC_AVAILABLE = True
-except ImportError:
-    PYDANTIC_AVAILABLE = False
-    HaiConfig = None  # type: ignore
-    validate_config_dict = None  # type: ignore
+PYDANTIC_AVAILABLE = _importlib_util.find_spec("pydantic") is not None
+
+if TYPE_CHECKING:
+    from hai_sh.schema import HaiConfig
+
+
+def validate_config_dict(config_dict: dict):
+    """hai_sh.schema.validate_config_dict, imported on first use."""
+    from hai_sh.schema import validate_config_dict as validate
+
+    return validate(config_dict)
 
 
 # The one place the default model is named; hai_sh/data/models.yaml must agree
@@ -60,6 +67,10 @@ DEFAULT_CONFIG = {
         "summary_top": 5,
         "include_env_vars": True,
         "include_git_state": True,
+        "cache_ttl_seconds": 30,
+        "include_aliases": True,
+        "env_include": None,
+        "env_exclude": [],
         "include_file_listing": True,
         "file_listing_max_files": 20,
         "file_listing_max_depth": 1,

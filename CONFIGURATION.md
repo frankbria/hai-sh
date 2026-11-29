@@ -814,6 +814,41 @@ Git: feature-branch, 3 uncommitted changes, 2 staged files
 
 ---
 
+### `cache_ttl_seconds`
+
+**Type**: `integer` (0-3600)
+**Default**: `30`
+
+hai keeps the git context it collected in `~/.hai/cache/` (mode 600) and
+reuses it for this many seconds, unless git's state changed meanwhile: a
+commit, checkout, `git add`, stash, or a file added or removed in the
+directory. Editing a file git already tracks isn't noticed until the time is
+up, which is why it's short. `0` turns the cache off. At most 50 entries are
+kept. hai runs git with `--no-optional-locks`, so it never rewrites your
+index.
+
+### Shell session: `include_aliases`, `env_include`, `env_exclude`
+
+```yaml
+context:
+  include_aliases: true          # your aliases, from the shell integration
+  env_include: ["VIRTUAL_ENV", "NODE_ENV", "MY_APP_*"]  # session variables to show
+  env_exclude: ["KUBECONFIG"]    # never show these
+```
+
+hai runs as its own process, so it can't see your aliases. The bash and zsh
+integrations pass them (the output of `alias`) every time you run `hai` or
+press the key binding. The prompt shows up to ten, those your request names
+first, marked as working only in your shell. Aliases whose value looks like
+it holds a secret are left out.
+
+Session variables (`Session: VIRTUAL_ENV=..., EDITOR=...`) come from
+`env_include` (glob patterns; by default `VIRTUAL_ENV`, `CONDA_DEFAULT_ENV`,
+`PYENV_VERSION`, `NODE_ENV`, `NVM_BIN`, `GOPATH`, `JAVA_HOME`, `EDITOR`,
+`VISUAL`, `PAGER`, `LANG`, `TERM`, `TMUX`, `KUBECONFIG`, `DOCKER_HOST`) minus `env_exclude`. Variables that look sensitive (keys,
+tokens, passwords, cloud credentials) are never shown, whatever the
+patterns say. Values are cut to 100 characters and redacted.
+
 ### More context settings
 
 | Setting | Default | What it does |
