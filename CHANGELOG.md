@@ -118,6 +118,12 @@ Not yet published to PyPI.
   spaces, quotes or renames are exact, and dirty files and ahead/behind come
   from one `git status --porcelain=v2 --branch` call instead of three.
 
+- **hai starts 10× faster** (#56): `hai --version` took ~0.9 s (as in
+  v0.1.4), mostly importing the OpenAI and Anthropic SDKs, pydantic and rich
+  even on Ollama. They now load when used, and `hai --version` takes
+  ~0.09 s. Performance tests hold startup, context collection (<100 ms) and
+  memory operations (<20 ms) to their budgets.
+
 ### Fixed
 
 - **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers

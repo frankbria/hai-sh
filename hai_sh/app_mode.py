@@ -5,12 +5,16 @@ This module provides the interactive app mode that can be triggered
 via Ctrl+X Ctrl+H from the shell integration or via --app-mode flag.
 """
 
-import os
-from typing import Any, Dict, List, Optional
+from __future__ import annotations
 
-from hai_sh.schema import HaiConfig, LLMResponse, validate_config_dict
-from hai_sh.provider_manager import ProviderManager
-from hai_sh.tui import MenuBar
+import os
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
+# The schema (pydantic), the TUI and the provider manager load when app mode
+# runs, not whenever hai starts and checks whether it should (#56).
+if TYPE_CHECKING:
+    from hai_sh.provider_manager import ProviderManager
+    from hai_sh.schema import HaiConfig, LLMResponse
 
 
 # Environment variable for app mode detection
@@ -54,7 +58,11 @@ class InteractiveHaiApp:
             config: HaiConfig instance with application configuration
         """
         self._config = config
+        from hai_sh.provider_manager import ProviderManager
+
         self._provider_manager = ProviderManager(config)
+        from hai_sh.tui import MenuBar
+
         self._menu_bar = MenuBar()
         self._response: Optional[LLMResponse] = None
         self._should_exit = False
@@ -148,6 +156,8 @@ def create_app_from_config(config_dict: Dict[str, Any]) -> InteractiveHaiApp:
     Returns:
         Configured InteractiveHaiApp instance
     """
+    from hai_sh.schema import validate_config_dict
+
     validated_config, warnings = validate_config_dict(config_dict)
     return InteractiveHaiApp(validated_config)
 

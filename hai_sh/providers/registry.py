@@ -27,6 +27,25 @@ class ProviderRegistry:
     def __init__(self):
         """Initialize an empty provider registry."""
         self._providers: dict[str, Type[BaseLLMProvider]] = {}
+        # name -> (module, class name), imported on first use
+        self._lazy: dict[str, tuple[str, str]] = {}
+
+    def register_lazy(self, name: str, module: str, class_name: str) -> None:
+        """
+        Register a provider whose module is imported only when it's first
+        asked for: the OpenAI and Anthropic SDKs take ~0.3 s each to import,
+        which a run on Ollama shouldn't pay.
+        """
+        if name in self._providers or name in self._lazy:
+            raise ValueError(f"Provider '{name}' is already registered")
+        self._lazy[name] = (module, class_name)
+
+    def _resolve(self, name: str) -> None:
+        if name in self._lazy and name not in self._providers:
+            import importlib
+
+            module, class_name = self._lazy.pop(name)
+            self._providers[name] = getattr(importlib.import_module(module), class_name)
 
     def register(
         self, name: str, provider_class: Type[BaseLLMProvider]
@@ -51,7 +70,7 @@ class ProviderRegistry:
                 f"{provider_class.__name__} must inherit from BaseLLMProvider"
             )
 
-        if name in self._providers:
+        if name in self._providers or name in self._lazy:
             raise ValueError(f"Provider '{name}' is already registered")
 
         self._providers[name] = provider_class
@@ -73,6 +92,7 @@ class ProviderRegistry:
             >>> registry = ProviderRegistry()
             >>> provider_class = registry.get("openai")
         """
+        self._resolve(name)
         if name not in self._providers:
             raise KeyError(
                 f"Provider '{name}' not found. "
@@ -93,7 +113,7 @@ class ProviderRegistry:
             >>> print(registry.list())
             ['openai', 'anthropic', 'ollama']
         """
-        return list(self._providers.keys())
+        return list(self._providers.keys()) + [n for n in self._lazy if n not in self._providers]
 
     def is_registered(self, name: str) -> bool:
         """
@@ -110,7 +130,7 @@ class ProviderRegistry:
             >>> registry.is_registered("openai")
             True
         """
-        return name in self._providers
+        return name in self._providers or name in self._lazy
 
     def unregister(self, name: str) -> None:
         """
@@ -126,6 +146,9 @@ class ProviderRegistry:
             >>> registry = ProviderRegistry()
             >>> registry.unregister("openai")
         """
+        if name in self._lazy:
+            del self._lazy[name]
+            return
         if name not in self._providers:
             raise KeyError(f"Provider '{name}' not registered")
 
