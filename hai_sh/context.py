@@ -1062,7 +1062,7 @@ def _has_inline_basic_auth(command: str) -> bool:
     cluster ending in u (-su) takes the next word, as curl does.
     """
     # Splitting is slow (pure Python); most commands can't hold the flag.
-    if not _MAYBE_USER_FLAG.search(command.replace("'", "").replace('"', "")):
+    if not _MAYBE_USER_FLAG.search(re.sub(r"""['"\\]""", "", command)):
         return False
     # The shell drops a backslash-newline (line continuation) before parsing.
     command = command.replace("\\\n", "")
@@ -1070,6 +1070,9 @@ def _has_inline_basic_auth(command: str) -> bool:
         words = shlex.split(command)
     except ValueError:  # unbalanced quotes
         words = [w.strip("'\"") for w in command.split()]
+    # curl and wget take user:password; for others (docker, podman, sudo)
+    # a numeric -u 1000:1000 is a uid:gid.
+    http_client = any(Path(w).name in ("curl", "wget") for w in words)
     for i, word in enumerate(words):
         if word == "--user" or re.fullmatch(r"-[A-Za-z]*u", word):
             value = words[i + 1] if i + 1 < len(words) else ""
@@ -1079,7 +1082,7 @@ def _has_inline_basic_auth(command: str) -> bool:
             glued = re.fullmatch(r"-[A-Za-z]*u(.+)", word)
             value = glued.group(1) if glued else ""
         # A numeric uid:gid (docker run -u 1000:1000) isn't a password.
-        if ":" in value and not re.fullmatch(r"\d+:\d+", value):
+        if ":" in value and (http_client or not re.fullmatch(r"\d+:\d+", value)):
             return True
     return False
 

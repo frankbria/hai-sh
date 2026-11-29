@@ -927,3 +927,14 @@ def test_quotes_inside_the_flag_do_not_hide_it(flag):
 @pytest.mark.parametrize("command", ["docker run -u 1000:1000 alpine id", "podman run --user=0:0 img", "sudo -u 33 ls"])
 def test_numeric_uid_gid_is_not_a_credential(command):
     assert not _is_sensitive_command(command)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command", ["curl --user 1234:5678 https://x", "wget --user=1000:2000 https://x"])
+def test_numeric_credentials_for_http_clients_are_sensitive(command):
+    assert _is_sensitive_command(command)
+
+
+@pytest.mark.unit
+def test_backslash_escaped_flag_is_recognised():
+    assert _is_sensitive_command("curl -\\u alice:" + "open" + "sesame42 https://x")
