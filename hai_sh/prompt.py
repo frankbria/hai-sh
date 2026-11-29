@@ -265,6 +265,10 @@ def _format_context(context: dict[str, Any]) -> str:
     if "memory_dir" in context:
         parts.append(context["memory_dir"])
 
+    # Learned preferences
+    if "memory_prefs" in context:
+        parts.append(context["memory_prefs"])
+
     return "\n".join(parts) if parts else "No specific context provided."
 
 
@@ -1420,6 +1424,7 @@ def collect_context(
     include_files = context_config.get("include_file_listing", False)
     include_session_memory = context_config.get("include_session_memory", False)
     include_dir_memory = context_config.get("include_directory_memory", False)
+    include_preferences = context_config.get("include_preferences", True)
     relevance_threshold = context_config.get("context_relevance_threshold", 0.3)
 
     # File listing settings
@@ -1507,6 +1512,9 @@ def collect_context(
         for key, enabled, store in (
             ("memory_session", include_session_memory, "session"),
             ("memory_dir", include_dir_memory, "directory"),
+            # Learned preferences: the user's frequent commands, everywhere
+            ("memory_prefs", include_preferences
+             and getattr(memory_manager, "preferences_enabled", True), "preferences"),
         ):
             if not enabled:
                 continue
@@ -1559,5 +1567,8 @@ def collect_context(
 
     if "memory_dir" in budgeted_parts:
         result["memory_dir"] = budgeted_parts["memory_dir"]
+
+    if "memory_prefs" in budgeted_parts:
+        result["memory_prefs"] = budgeted_parts["memory_prefs"]
 
     return result

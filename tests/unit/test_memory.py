@@ -389,8 +389,9 @@ class TestPersistentPreferences:
         prefs.record_command("ls -la", success=True)
         prefs.record_command("git status", success=True)
 
-        assert prefs.command_patterns.get("ls -la", 0) >= 2
-        assert prefs.command_patterns.get("git status", 0) >= 1
+        # Scores are recency-weighted (learning_rate), not plain counts
+        assert prefs.command_patterns["ls -la"] > prefs.command_patterns["git status"] > 0
+        assert prefs.get_frequent_patterns(2) == ["ls -la", "git status"]
 
     @pytest.mark.unit
     def test_record_command_failed(self):
@@ -1730,6 +1731,96 @@ def test_a_negated_key_rule_in_the_home_gitignore_is_overridden(tmp_path, monkey
     lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
     assert lines[-1] != "!memory.key"
     assert lines.index("!memory.key") < len(lines) - 1 - lines[::-1].index("memory.key")
+# ============================================================================
+# Persistent preferences: learned, applied to the prompt, private (#45)
+# ============================================================================
+
+
+class TestPreferencesApplied:
+    def _manager(self, tmp_path, monkeypatch, **memory):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        manager = MemoryManager({"memory": memory} if memory else None)
+        manager.load_all()
+        return manager
+
+    @pytest.mark.unit
+    def test_learned_commands_reach_the_prompt(self, tmp_path, monkeypatch):
+        from hai_sh.prompt import build_system_prompt, collect_context
+
+        manager = self._manager(tmp_path, monkeypatch)
+        for _ in range(3):
+            manager.update_memory("list", "eza -la", "", True)
+        manager.save_all()
+
+        again = self._manager(tmp_path, monkeypatch)
+        config = {"context": {"include_git_state": False, "include_history": False,
+                              "context_relevance_threshold": 0.0}}
+        context = collect_context(config=config, query="list files", memory_manager=again)
+
+        assert "eza -la" in context["memory_prefs"]
+        assert "Frequently used commands:" in build_system_prompt(context)
+
+    @pytest.mark.unit
+    def test_preferences_can_be_left_out_of_the_prompt(self, tmp_path, monkeypatch):
+        from hai_sh.prompt import collect_context
+
+        manager = self._manager(tmp_path, monkeypatch)
+        manager.update_memory("list", "eza -la", "", True)
+        config = {"context": {"include_preferences": False, "context_relevance_threshold": 0.0}}
+        assert "memory_prefs" not in collect_context(config=config, query="x", memory_manager=manager)
+
+    @pytest.mark.unit
+    def test_learning_rate_favours_recent_commands(self):
+        prefs = PersistentPreferences(learning_rate=0.5)
+        for _ in range(5):
+            prefs.record_command("ls -la")
+        for _ in range(3):
+            prefs.record_command("eza -la")
+        assert prefs.get_frequent_patterns(1) == ["eza -la"]
+
+    @pytest.mark.unit
+    def test_low_learning_rate_is_close_to_plain_counts(self):
+        prefs = PersistentPreferences(learning_rate=0.01)
+        for _ in range(5):
+            prefs.record_command("ls -la")
+        for _ in range(3):
+            prefs.record_command("eza -la")
+        assert prefs.get_frequent_patterns(1) == ["ls -la"]
+
+    @pytest.mark.unit
+    def test_learning_rate_is_configurable_and_clamped(self, tmp_path, monkeypatch):
+        assert self._manager(tmp_path, monkeypatch).preferences.learning_rate == 0.1
+        assert self._manager(tmp_path, monkeypatch, preferences_learning_rate=0.3).preferences.learning_rate == 0.3
+        assert self._manager(tmp_path, monkeypatch, preferences_learning_rate=7).preferences.learning_rate == 1.0
+        assert self._manager(tmp_path, monkeypatch, preferences_learning_rate="x").preferences.learning_rate == 0.1
+
+    @pytest.mark.unit
+    def test_commands_with_secrets_are_not_learned(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch)
+        manager.preferences.record_command("export OPENAI_API_KEY=sk-" + "f" * 40)
+        manager.preferences.record_command("curl -u alice:" + "open" + "sesame42 https://x")
+        manager.preferences.save()
+        text = (tmp_path / ".hai" / "preferences.json").read_text()
+        assert "f" * 40 not in text and "opensesame42" not in text
+        assert (tmp_path / ".hai" / "preferences.json").stat().st_mode & 0o077 == 0
+
+    @pytest.mark.unit
+    def test_persistent_preferences_can_be_switched_off(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, monkeypatch, persistent_enabled=False)
+        manager.update_memory("q", "ls", "", True)
+        manager.save_all()
+        assert manager.preferences.command_patterns == {}
+        assert not (tmp_path / ".hai" / "preferences.json").exists()
+
+    @pytest.mark.unit
+    def test_old_integer_counts_still_load(self, tmp_path, monkeypatch):
+        (tmp_path / ".hai").mkdir()
+        (tmp_path / ".hai" / "preferences.json").write_text(json.dumps(
+            {"command_patterns": {"ls": 4, "bad": "x"}, "style_preferences": {}, "frequent_operations": []}
+        ))
+        manager = self._manager(tmp_path, monkeypatch)
+        assert manager.preferences.command_patterns == {"ls": 4}
 
 
 @pytest.mark.unit

@@ -80,6 +80,7 @@ DEFAULT_CONFIG = {
         # Enhanced context settings
         "include_session_memory": True,
         "include_directory_memory": True,
+        "include_preferences": True,
         "max_context_tokens": 4000,
         "context_relevance_threshold": 0.3,
     },
@@ -104,6 +105,7 @@ DEFAULT_CONFIG = {
         "directory_max_size_kb": 100,
         "persistent_enabled": True,
         "persistent_max_patterns": 500,
+        "preferences_learning_rate": 0.1,
         "cleanup_interval_hours": 24,
         "max_total_size_mb": 10,
     },

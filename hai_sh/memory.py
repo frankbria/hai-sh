@@ -33,6 +33,7 @@ MAX_STORED_RESULT_CHARS = 500
 DEFAULT_SESSION_INTERACTIONS = 10
 DEFAULT_SESSION_TIMEOUT_MINUTES = 60
 DEFAULT_SESSION_RETENTION_HOURS = 24
+DEFAULT_LEARNING_RATE = 0.1
 DEFAULT_MAX_TOTAL_SIZE_MB = 10
 DEFAULT_CLEANUP_INTERVAL_HOURS = 24
 
@@ -890,14 +891,19 @@ class PersistentPreferences:
         frequent_operations: List of most frequent operations
     """
 
-    def __init__(self, max_patterns: int = 500):
+    def __init__(self, max_patterns: int = 500, learning_rate: float = DEFAULT_LEARNING_RATE):
         """
         Initialize persistent preferences.
 
         Args:
             max_patterns: Maximum unique commands to track
+            learning_rate: How fast new habits replace old ones (0-1]. Each
+                recorded command fades every score by this share before adding
+                1 to its own, so with 0.1 a command used ten times ago counts
+                about a third as much as one used now; near 0 it's plain counts.
         """
-        self.command_patterns: dict[str, int] = {}
+        self.learning_rate = learning_rate
+        self.command_patterns: dict[str, float] = {}
         self.style_preferences: dict[str, Any] = {}
         self.frequent_operations: list[str] = []
         self.max_patterns = max_patterns
@@ -917,9 +923,15 @@ class PersistentPreferences:
             with open(prefs_file, "r") as f:
                 data = json.load(f)
 
-            self.command_patterns = data.get("command_patterns", {})
-            self.style_preferences = data.get("style_preferences", {})
-            self.frequent_operations = data.get("frequent_operations", [])
+            patterns = data.get("command_patterns", {})
+            self.command_patterns = {
+                cmd: count for cmd, count in patterns.items()
+                if isinstance(cmd, str) and isinstance(count, (int, float)) and not isinstance(count, bool)
+            } if isinstance(patterns, dict) else {}
+            styles = data.get("style_preferences", {})
+            self.style_preferences = styles if isinstance(styles, dict) else {}
+            frequent = data.get("frequent_operations", [])
+            self.frequent_operations = [f for f in frequent if isinstance(f, str)] if isinstance(frequent, list) else []
 
         except (json.JSONDecodeError, OSError):
             # Invalid or unreadable, use defaults
@@ -942,11 +954,23 @@ class PersistentPreferences:
             command: Command that was executed
             success: Whether the command succeeded
         """
-        if not success:
+        if not success or not command:
             # Optionally track failed commands differently
             return
 
-        # Update count
+        # The file is written to disk and shown to the model: no secrets,
+        # nothing too long to be a habit.
+        from hai_sh.context import _is_sensitive_command
+
+        if len(command) > MAX_STORED_COMMAND_CHARS or _is_sensitive_command(command):
+            return
+        command = redact_sensitive_output(command)
+
+        # Fade every score, then count this use: recent habits win
+        keep = 1.0 - self.learning_rate
+        self.command_patterns = {
+            cmd: round(score * keep, 6) for cmd, score in self.command_patterns.items()
+        }
         self.command_patterns[command] = self.command_patterns.get(command, 0) + 1
 
         # Enforce size limit (remove least used)
@@ -1099,8 +1123,13 @@ class MemoryManager:
                 "directory_max_size_kb", None, DEFAULT_DIRECTORY_MAX_SIZE_KB, 1, 10240
             ),
         )
+        self.preferences_enabled = memory_config.get("persistent_enabled", True)
+        rate = memory_config.get("preferences_learning_rate", DEFAULT_LEARNING_RATE)
+        if not isinstance(rate, (int, float)) or isinstance(rate, bool) or rate <= 0:
+            rate = DEFAULT_LEARNING_RATE
         self.preferences = PersistentPreferences(
-            max_patterns=setting("persistent_max_patterns", "preferences_pattern_limit", 500, 50, 2000)
+            max_patterns=setting("persistent_max_patterns", "preferences_pattern_limit", 500, 50, 2000),
+            learning_rate=min(float(rate), 1.0),
         )
 
         # Working directory for directory memory
@@ -1112,7 +1141,8 @@ class MemoryManager:
             return
 
         # Load preferences
-        self.preferences.load()
+        if self.preferences_enabled:
+            self.preferences.load()
 
         # This terminal's session so far
         if self.session_enabled:
@@ -1138,7 +1168,8 @@ class MemoryManager:
             return
 
         # Save preferences
-        self.preferences.save()
+        if self.preferences_enabled:
+            self.preferences.save()
 
         if self.session_enabled:
             self.session.save()
@@ -1204,7 +1235,8 @@ class MemoryManager:
             self.directory.add_pattern(command)
 
         # Update preferences
-        self.preferences.record_command(command, success)
+        if self.preferences_enabled:
+            self.preferences.record_command(command, success)
 
     def record_session_only(self, query: str, command: str = "") -> None:
         """
