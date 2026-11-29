@@ -1075,3 +1075,18 @@ def test_secret_assignments_in_a_request_are_not_stored(assignment):
     memory = SessionMemory()
     memory.add_interaction(f"why does {assignment} mysql fail", "", "", True)
     assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_auth_variable_in_a_command_is_not_stored():
+    memory = SessionMemory()
+    memory.add_interaction("ping redis", "REDISCLI_AUTH=open" + "sesame42 redis-cli ping", "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_secret_assignment_check_is_linear():
+    memory = SessionMemory()
+    start = time.perf_counter()
+    memory.add_interaction("token" * 20_000, "", "", True)
+    assert time.perf_counter() - start < 0.5

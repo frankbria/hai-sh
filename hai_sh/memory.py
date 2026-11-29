@@ -49,9 +49,17 @@ def _stored_command(command: Optional[str]) -> str:
     keywords), since session memory reaches every prompt."""
     from hai_sh.context import _is_sensitive_command
 
-    if command and _is_sensitive_command(command[:MAX_REDACTED_RESULT_CHARS]):
+    text = command[:MAX_REDACTED_RESULT_CHARS] if command else ""
+    if text and (_is_sensitive_command(text) or _SECRET_ASSIGNMENT.search(text)):
         return "(command with credentials not stored)"
     return _stored_text(command[:MAX_REDACTED_RESULT_CHARS] if command else "", MAX_STORED_COMMAND_CHARS)
+
+
+# NAME=value where the name says it's a secret. Name parts are bounded so a
+# long word without '=' isn't rescanned from every position.
+_SECRET_ASSIGNMENT = re.compile(
+    r"\b\w{0,40}?(?:PWD|PASS|PASSWORD|TOKEN|SECRET|KEY|AUTH|CRED)\w{0,40}=\S", re.IGNORECASE
+)
 
 
 def _request_holds_password(query: str) -> bool:
@@ -65,7 +73,7 @@ def _request_holds_password(query: str) -> bool:
         if _has_inline_basic_auth(text) or _has_password_option(text):
             return True
     # NAME=value where the name says it's a secret (MYSQL_PWD=, API_TOKEN=)
-    if re.search(r"\b\w*(?:PWD|PASS|PASSWORD|TOKEN|SECRET|KEY|AUTH|CRED)\w*=\S", query, re.IGNORECASE):
+    if _SECRET_ASSIGNMENT.search(query):
         return True
     return bool(re.search(r"-p\S+", query) and "mysql" in query.lower())
 
