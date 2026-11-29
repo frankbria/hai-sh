@@ -1682,3 +1682,15 @@ def test_tracking_check_ignores_an_alternate_index(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(other))
     assert DM._tracked_by_git(repo, ".hai/context.json") is True
+
+
+@pytest.mark.unit
+def test_no_key_is_made_when_the_home_gitignore_cannot_protect_it(tmp_path, monkeypatch):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / "elsewhere").write_text("")
+    (tmp_path / ".hai" / ".gitignore").symlink_to(tmp_path / "elsewhere")
+    assert _memory_key() is None
+    assert not (tmp_path / ".hai" / "memory.key").exists()

@@ -123,7 +123,7 @@ def _read_key(path: Path) -> Optional[bytes]:
 _HAI_DIR_PRIVATE = ("memory.key", "sessions/", ".sessions.lock", "preferences.json", ".last_cleanup", "cache/")
 
 
-def _ignore_private_files(hai_dir: Path) -> None:
+def _ignore_private_files(hai_dir: Path) -> bool:
     """Create ~/.hai/.gitignore for hai's private files, unless there is one:
     with home in a dotfiles repository, `git add -A` mustn't pick up the key
     or the command history (config.yaml stays trackable)."""
@@ -131,9 +131,10 @@ def _ignore_private_files(hai_dir: Path) -> None:
     try:
         fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
     except FileExistsError:
-        # The user's own: add whichever of hai's rules it lacks
+        # The user's own: add whichever of hai's rules it lacks. Git ignores
+        # a symlinked .gitignore, so then the key can't be protected.
         if gitignore.is_symlink() or not gitignore.is_file():
-            return
+            return False
         try:
             content = gitignore.read_text(encoding="utf-8", errors="replace")
             # Last rule wins, as in git: "memory.key" then "!memory.key" means
@@ -157,12 +158,13 @@ def _ignore_private_files(hai_dir: Path) -> None:
                 with open(gitignore, "a") as f:
                     f.write(("\n" if content and not content.endswith("\n") else "") + "\n".join(missing) + "\n")
         except OSError:
-            pass
-        return
+            return False
+        return True
     except OSError:
-        return
+        return False
     with os.fdopen(fd, "w") as f:
         f.write("# hai's private files\n" + "\n".join(_HAI_DIR_PRIVATE) + "\n")
+    return True
 
 
 def _memory_key() -> Optional[bytes]:
@@ -176,7 +178,8 @@ def _memory_key() -> Optional[bytes]:
         return key  # an empty or damaged key file isn't used
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _ignore_private_files(path.parent)
+        if not _ignore_private_files(path.parent):
+            return None  # no key it can't keep out of a dotfiles repository
         # Write the key in full under a temporary name, then link it into
         # place: another hai never sees a partly written key.
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-key-")
