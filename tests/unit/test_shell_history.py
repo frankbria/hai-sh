@@ -938,3 +938,20 @@ def test_numeric_credentials_for_http_clients_are_sensitive(command):
 @pytest.mark.unit
 def test_backslash_escaped_flag_is_recognised():
     assert _is_sensitive_command("curl -\\u alice:" + "open" + "sesame42 https://x")
+
+
+@pytest.mark.unit
+def test_continuation_inside_the_flag_is_joined_before_the_precheck():
+    assert _is_sensitive_command("curl -\\\nu alice:" + "open" + "sesame42 https://x")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command", ["curl -ooutput:log https://example.com", "curl -Hx-user:1 https://x"])
+def test_value_of_another_short_flag_is_not_the_user_flag(command):
+    assert not _is_sensitive_command(command)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command", ["curl -sualice:" + "open" + "sesame42 https://x", "curl -su alice:" + "open" + "sesame42 https://x"])
+def test_user_flag_after_valueless_flags_in_a_cluster(command):
+    assert _is_sensitive_command(command)

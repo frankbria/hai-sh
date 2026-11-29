@@ -1052,6 +1052,9 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
 
 _MAYBE_USER_FLAG = re.compile(r"-[A-Za-z]*u")
 
+# curl's short flags that take a value; one ends a flag cluster.
+_VALUE_FLAGS = frozenset("ACDEHKPQTUXYbcdemortwxyz")
+
 
 def _has_inline_basic_auth(command: str) -> bool:
     """
@@ -1061,11 +1064,11 @@ def _has_inline_basic_auth(command: str) -> bool:
     works: -u 'Alice Smith':pw, "--user=alice:pw", '-ualice:pw'. A short-flag
     cluster ending in u (-su) takes the next word, as curl does.
     """
+    # The shell drops a backslash-newline (line continuation) before parsing.
+    command = command.replace("\\\n", "")
     # Splitting is slow (pure Python); most commands can't hold the flag.
     if not _MAYBE_USER_FLAG.search(re.sub(r"""['"\\]""", "", command)):
         return False
-    # The shell drops a backslash-newline (line continuation) before parsing.
-    command = command.replace("\\\n", "")
     try:
         words = shlex.split(command)
     except ValueError:  # unbalanced quotes
@@ -1074,13 +1077,22 @@ def _has_inline_basic_auth(command: str) -> bool:
     # a numeric -u 1000:1000 is a uid:gid.
     http_client = any(Path(w).name in ("curl", "wget") for w in words)
     for i, word in enumerate(words):
-        if word == "--user" or re.fullmatch(r"-[A-Za-z]*u", word):
+        value = ""
+        if word == "--user":
             value = words[i + 1] if i + 1 < len(words) else ""
         elif word.startswith("--user="):
             value = word[len("--user="):]
-        else:
-            glued = re.fullmatch(r"-[A-Za-z]*u(.+)", word)
-            value = glued.group(1) if glued else ""
+        elif re.fullmatch(r"-[A-Za-z]\S*", word):
+            # A short-flag cluster, read like curl does: flags without a
+            # value (-s, -v, -k) may come first; a flag that takes a value
+            # (-o out, -H hdr) takes the rest of the word.
+            for j, flag in enumerate(word[1:], 1):
+                if flag == "u":
+                    rest = word[j + 1:]
+                    value = rest or (words[i + 1] if i + 1 < len(words) else "")
+                    break
+                if flag in _VALUE_FLAGS or not flag.isalpha():
+                    break
         # A numeric uid:gid (docker run -u 1000:1000) isn't a password.
         if ":" in value and (http_client or not re.fullmatch(r"\d+:\d+", value)):
             return True
