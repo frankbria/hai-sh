@@ -263,6 +263,10 @@ def _format_context(context: dict[str, Any]) -> str:
     if "memory_dir" in context:
         parts.append(context["memory_dir"])
 
+    # Learned preferences
+    if "memory_prefs" in context:
+        parts.append(context["memory_prefs"])
+
     return "\n".join(parts) if parts else "No specific context provided."
 
 
@@ -1207,6 +1211,7 @@ def collect_context(
     include_files = context_config.get("include_file_listing", False)
     include_session_memory = context_config.get("include_session_memory", False)
     include_dir_memory = context_config.get("include_directory_memory", False)
+    include_preferences = context_config.get("include_preferences", True)
     relevance_threshold = context_config.get("context_relevance_threshold", 0.3)
 
     # File listing settings
@@ -1298,6 +1303,15 @@ def collect_context(
             if dir_ctx:
                 context_parts["memory_dir"] = dir_ctx
 
+        # Learned preferences (the user's frequent commands, everywhere)
+        if include_preferences and getattr(memory_manager, "preferences_enabled", True):
+            try:
+                prefs_ctx = memory_manager.preferences.format_for_context()
+            except Exception:
+                prefs_ctx = ""
+            if prefs_ctx:
+                context_parts["memory_prefs"] = prefs_ctx
+
     # Apply relevance filtering (skip cwd - always included)
     if relevance_threshold > 0 and query:
         filtered_parts = {"cwd": context_parts.get("cwd", "")}
@@ -1346,5 +1360,8 @@ def collect_context(
 
     if "memory_dir" in budgeted_parts:
         result["memory_dir"] = budgeted_parts["memory_dir"]
+
+    if "memory_prefs" in budgeted_parts:
+        result["memory_prefs"] = budgeted_parts["memory_prefs"]
 
     return result

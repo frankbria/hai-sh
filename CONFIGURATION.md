@@ -873,6 +873,8 @@ memory:
   directory_enabled: true       # remember commands per project
   directory_max_patterns: 100
   directory_max_size_kb: 100    # largest .hai/context.json
+  persistent_enabled: true      # learn your frequent commands
+  preferences_learning_rate: 0.1
 ```
 
 ### Session memory
@@ -892,6 +894,19 @@ into the prompt.
 - **How long**: a session idle for `session_timeout_minutes` is forgotten.
   Any terminal's session file older than `session_retention_hours` is
   removed on the next save (so the timeout can't be longer than that).
+
+### Preferences
+
+hai learns which commands you run most, across all projects, in
+`~/.hai/preferences.json` (mode 600), and shows the top three in the prompt
+as "Frequently used commands" so suggestions follow your habits (say, `eza`
+over `ls`). `preferences_learning_rate` sets how fast new habits replace old
+ones: each command you run fades every score by that share before counting
+itself, so with `0.1` a command used ten commands ago counts about a third as
+much as one used now, and near `0` it's plain counts. Commands with secrets
+(anything the redactor hides, or `-u user:pass`) aren't learned. Set
+`context.include_preferences: false` to keep learning without showing them to
+the model, or `persistent_enabled: false` to stop learning.
 
 ### Memory size
 

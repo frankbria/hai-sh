@@ -255,6 +255,10 @@ class ContextConfig(BaseModel):
         default=False,
         description="Include hidden files (starting with .) in listing",
     )
+    include_preferences: bool = Field(
+        default=True,
+        description="Include your frequently used commands (learned preferences) in context",
+    )
     # Enhanced context settings
     include_session_memory: bool = Field(
         default=True,
@@ -326,6 +330,12 @@ class MemoryConfig(BaseModel):
     persistent_enabled: bool = Field(
         default=True,
         description="Enable persistent preferences (user-wide patterns)",
+    )
+    preferences_learning_rate: float = Field(
+        default=0.1,
+        description="How fast new command habits replace old ones (0-1]",
+        gt=0.0,
+        le=1.0,
     )
     persistent_max_patterns: int = Field(
         default=500,
