@@ -585,7 +585,8 @@ def test_non_utf8_filename_does_not_drop_the_git_context(sample_git_repo):
 
     assert context["is_git_repo"] is True
     assert context["error"] is None
-    assert context["dirty_files"]["untracked"] == ["bad�.txt"]
+    # Shown in the escape form bash's $'...' quoting understands
+    assert context["dirty_files"]["untracked"] == ["bad\\xff.txt"]
 
 
 @pytest.mark.unit
@@ -812,3 +813,20 @@ def test_stashes_survive_a_failed_status_call(sample_git_repo, monkeypatch):
     assert context["is_git_repo"] is True
     assert context["stash_count"] == 1
     assert context["stashes"][0]["message"].endswith("keep me")
+
+
+@pytest.mark.unit
+def test_stash_lines_without_the_separator_are_not_stashes(sample_git_repo, monkeypatch):
+    from hai_sh import context as ctx
+
+    real = ctx._run_git_bytes
+
+    def with_signature_noise(directory, *args):
+        if args[:2] == ("stash", "list"):
+            return "gpg: Signature made today\nstash@{0}\x00On main: wip\n"
+        return real(directory, *args)
+
+    monkeypatch.setattr(ctx, "_run_git_bytes", with_signature_noise)
+    stashes = ctx._get_stashes(str(sample_git_repo))
+
+    assert stashes == [{"ref": "stash@{0}", "message": "On main: wip"}]

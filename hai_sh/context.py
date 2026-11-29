@@ -1322,8 +1322,8 @@ def _run_git_bytes(directory: str, *args: str) -> Optional[str]:
     """
     Run a git command and return its output decoded, or None if it failed.
 
-    Output is read as bytes and decoded with replacement, so a filename that
-    isn't valid UTF-8 can't raise, and no newline translation alters paths.
+    Output is read as bytes and decoded with backslash escapes, so a filename
+    that isn't valid UTF-8 can't raise, and no newline translation alters paths.
     """
     try:
         result = subprocess.run(
@@ -1333,7 +1333,9 @@ def _run_git_bytes(directory: str, *args: str) -> Optional[str]:
         return None
     if result.returncode != 0:
         return None
-    return result.stdout.decode("utf-8", errors="replace")
+    # backslashreplace keeps a non-UTF-8 byte as \xff, the form bash's
+    # $'...' quoting understands, instead of a lossy U+FFFD.
+    return result.stdout.decode("utf-8", errors="backslashreplace")
 
 
 def _parse_status_v2(output: str) -> dict[str, Any]:
@@ -1431,12 +1433,15 @@ def _get_stashes(directory: str) -> list[dict[str, str]]:
         list: Dicts with 'ref' (e.g. 'stash@{0}') and 'message'
             (e.g. 'On main: wip login form')
     """
-    output = _run_git_bytes(directory, "stash", "list", "--format=%gd%x00%gs")
+    output = _run_git_bytes(
+        directory, "stash", "list", "--no-show-signature", "--format=%gd%x00%gs"
+    )
     stashes = []
     # Split on "\n" only: a message may hold other line separators (U+2028).
     for line in (output or "").split("\n"):
-        ref, _, message = line.partition("\0")
-        if ref:
+        ref, sep, message = line.partition("\0")
+        # Lines without the separator aren't stash records (signature output)
+        if sep and ref:
             stashes.append({"ref": ref, "message": message})
     return stashes
 
