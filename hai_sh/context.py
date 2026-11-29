@@ -11,7 +11,6 @@ environment to provide to the LLM, including:
 
 import os
 import re
-import stat
 import subprocess
 from pathlib import Path
 from typing import Any, Optional
@@ -1319,143 +1318,101 @@ def format_shell_history(context: dict[str, Any]) -> str:
 # ============================================================================
 
 
-def _get_dirty_files(directory: str) -> dict[str, list[str]]:
+def _get_status_details(directory: str) -> tuple[dict[str, list[str]], int, int, Optional[str]]:
     """
-    Get lists of staged, unstaged, and untracked files.
+    Get dirty files and ahead/behind counts from a single ``git status`` call.
 
-    Args:
-        directory: Directory to check
-
-    Returns:
-        dict: Dictionary with 'staged', 'unstaged', 'untracked' lists
-    """
-    dirty_files = {
-        "staged": [],
-        "unstaged": [],
-        "untracked": [],
-    }
-
-    try:
-        result = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-
-        if result.returncode != 0:
-            return dirty_files
-
-        # Split on newlines, preserving leading spaces (important for porcelain format)
-        # Only strip the trailing newline, not leading whitespace
-        for line in result.stdout.rstrip("\n").split("\n"):
-            if not line or len(line) < 3:
-                continue
-
-            staged_status = line[0]
-            unstaged_status = line[1]
-            filename = line[3:].strip()
-
-            # Handle renamed files (old -> new format)
-            if " -> " in filename:
-                filename = filename.split(" -> ")[-1]
-
-            # Staged changes (not untracked)
-            if staged_status != " " and staged_status != "?":
-                dirty_files["staged"].append(filename)
-
-            # Unstaged changes
-            if unstaged_status != " " and unstaged_status != "?":
-                dirty_files["unstaged"].append(filename)
-
-            # Untracked files
-            if staged_status == "?" and unstaged_status == "?":
-                dirty_files["untracked"].append(filename)
-
-    except (subprocess.TimeoutExpired, OSError):
-        pass
-
-    return dirty_files
-
-
-def _get_ahead_behind_count(directory: str) -> tuple[int, int, Optional[str]]:
-    """
-    Get ahead/behind count relative to remote tracking branch.
+    Uses ``--porcelain=v2 --branch -z``: NUL-separated records give exact paths
+    (spaces, quotes and renames need no unquoting), and the branch headers
+    carry the upstream and ahead/behind counts, saving two git processes.
 
     Args:
         directory: Git repository directory
 
     Returns:
-        tuple: (ahead_count, behind_count, remote_branch)
+        tuple: (dirty_files, ahead_count, behind_count, remote_branch), where
+            dirty_files has 'staged', 'unstaged' and 'untracked' path lists
     """
-    ahead = 0
-    behind = 0
+    dirty_files: dict[str, list[str]] = {"staged": [], "unstaged": [], "untracked": []}
+    ahead = behind = 0
     remote_branch = None
 
     try:
-        # Get the upstream tracking branch
         result = subprocess.run(
-            ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+            ["git", "status", "--porcelain=v2", "--branch", "-z"],
             cwd=directory,
             capture_output=True,
             text=True,
             timeout=5,
         )
+    except (subprocess.TimeoutExpired, OSError):
+        return dirty_files, ahead, behind, remote_branch
 
-        if result.returncode != 0:
-            # No upstream tracking branch
-            return ahead, behind, None
+    if result.returncode != 0:
+        return dirty_files, ahead, behind, remote_branch
 
-        remote_branch = result.stdout.strip()
+    records = iter(result.stdout.split("\0"))
+    for record in records:
+        if record.startswith("# branch.upstream "):
+            remote_branch = record[len("# branch.upstream "):]
+        elif record.startswith("# branch.ab "):
+            # "# branch.ab +<ahead> -<behind>"
+            try:
+                a, b = record[len("# branch.ab "):].split()
+                ahead, behind = int(a.lstrip("+")), int(b.lstrip("-"))
+            except ValueError:
+                pass
+        elif record.startswith("? "):
+            dirty_files["untracked"].append(record[2:])
+        elif record[:2] in ("1 ", "2 ", "u "):
+            # Fields before the path: 8 for changed, 9 for renamed/copied
+            # (followed by the original path as its own record), 10 for unmerged.
+            kind = record[0]
+            fields = record.split(" ", {"1": 8, "2": 9, "u": 10}[kind])
+            if len(fields) < 2:
+                continue
+            xy, path = fields[1], fields[-1]
+            if kind == "2":
+                next(records, None)  # skip the original path
+            if kind == "u":
+                dirty_files["unstaged"].append(path)
+                continue
+            if xy[0] != ".":
+                dirty_files["staged"].append(path)
+            if len(xy) > 1 and xy[1] != ".":
+                dirty_files["unstaged"].append(path)
 
-        # Get ahead/behind counts
-        result = subprocess.run(
-            ["git", "rev-list", "--left-right", "--count", f"HEAD...{remote_branch}"],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-
-        if result.returncode == 0:
-            parts = result.stdout.strip().split()
-            if len(parts) == 2:
-                ahead = int(parts[0])
-                behind = int(parts[1])
-
-    except (subprocess.TimeoutExpired, OSError, ValueError):
-        pass
-
-    return ahead, behind, remote_branch
+    return dirty_files, ahead, behind, remote_branch
 
 
-def _get_stash_count(directory: str) -> int:
+def _get_stashes(directory: str) -> list[dict[str, str]]:
     """
-    Get the number of stashes.
+    Get every stash with its description, newest first.
 
     Args:
         directory: Git repository directory
 
     Returns:
-        int: Number of stashes
+        list: Dicts with 'ref' (e.g. 'stash@{0}') and 'message'
+            (e.g. 'On main: wip login form')
     """
+    stashes = []
     try:
         result = subprocess.run(
-            ["git", "stash", "list"],
+            ["git", "stash", "list", "--format=%gd%x00%gs"],
             cwd=directory,
             capture_output=True,
             text=True,
             timeout=5,
         )
-
-        if result.returncode == 0 and result.stdout.strip():
-            return len(result.stdout.strip().split("\n"))
-
+        if result.returncode == 0:
+            for line in result.stdout.splitlines():
+                ref, _, message = line.partition("\0")
+                if ref:
+                    stashes.append({"ref": ref, "message": message})
     except (subprocess.TimeoutExpired, OSError):
         pass
-
-    return 0
+    return stashes
 
 
 def _get_recent_commits(directory: str, max_commits: int = 5) -> list[dict[str, str]]:
@@ -1512,7 +1469,7 @@ def get_git_context_enhanced(
     Extends the basic git context with additional details:
     - List of dirty files by status (staged, unstaged, untracked)
     - Ahead/behind counts relative to remote
-    - Stash count
+    - Stashes with their descriptions
     - Recent commit history
     - Remote tracking branch info
 
@@ -1533,6 +1490,7 @@ def get_git_context_enhanced(
             - ahead_count: Commits ahead of remote
             - behind_count: Commits behind remote
             - stash_count: Number of stashes
+            - stashes: List of stashes (ref, message), newest first
             - recent_commits: List of recent commits (hash, message)
             - remote_branch: Remote tracking branch name
             - error: Error message if collection failed
@@ -1552,6 +1510,7 @@ def get_git_context_enhanced(
         "ahead_count": 0,
         "behind_count": 0,
         "stash_count": 0,
+        "stashes": [],
         "recent_commits": [],
         "remote_branch": None,
     }
@@ -1564,22 +1523,34 @@ def get_git_context_enhanced(
     if directory is None:
         directory = os.getcwd()
 
-    # Get detailed dirty files
-    context["dirty_files"] = _get_dirty_files(directory)
-
-    # Get ahead/behind counts
-    ahead, behind, remote = _get_ahead_behind_count(directory)
+    # Dirty files and ahead/behind counts (one git call)
+    dirty, ahead, behind, remote = _get_status_details(directory)
+    context["dirty_files"] = dirty
     context["ahead_count"] = ahead
     context["behind_count"] = behind
     context["remote_branch"] = remote
 
-    # Get stash count
-    context["stash_count"] = _get_stash_count(directory)
+    # Stashes with descriptions
+    context["stashes"] = _get_stashes(directory)
+    context["stash_count"] = len(context["stashes"])
 
     # Get recent commits
     context["recent_commits"] = _get_recent_commits(directory, max_commits)
 
     return context
+
+
+# The prompt goes to a small local model, so dirty paths and stashes are capped.
+GIT_MAX_PATHS_SHOWN = 5
+GIT_MAX_STASHES_SHOWN = 3
+
+
+def _format_path_list(paths: list[str], limit: int = GIT_MAX_PATHS_SHOWN) -> str:
+    """Join paths with commas, showing at most `limit` and a '(+N more)' count."""
+    shown = ", ".join(paths[:limit])
+    if len(paths) > limit:
+        shown += f" (+{len(paths) - limit} more)"
+    return shown
 
 
 def format_git_context_enhanced(context: dict[str, Any]) -> str:
@@ -1648,13 +1619,18 @@ def format_git_context_enhanced(context: dict[str, Any]) -> str:
 
         if status_parts:
             lines.append(f"Status: {', '.join(status_parts)}")
+            for label, paths in (("Staged", staged), ("Unstaged", unstaged), ("Untracked", untracked)):
+                if paths:
+                    lines.append(f"  {label}: {_format_path_list(paths)}")
         else:
             lines.append("Status: dirty")
 
-    # Stash count
+    # Stashes, with the newest few described
     stash_count = context.get("stash_count", 0)
     if stash_count > 0:
         lines.append(f"Stashes: {stash_count}")
+        for stash in context.get("stashes", [])[:GIT_MAX_STASHES_SHOWN]:
+            lines.append(f"  - {stash.get('ref', '?')}: {stash.get('message', '')}")
 
     # Recent commits (show up to 3)
     recent_commits = context.get("recent_commits", [])

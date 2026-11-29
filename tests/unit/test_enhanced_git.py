@@ -3,7 +3,6 @@ Tests for enhanced git context collection functionality.
 """
 
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -427,3 +426,148 @@ def test_get_git_context_enhanced_integration(sample_git_repo, monkeypatch):
     formatted = format_git_context_enhanced(context)
     assert isinstance(formatted, str)
     assert len(formatted) > 0
+
+
+# ============================================================================
+# Paths, stash descriptions, ahead/behind against a real remote (#42)
+# ============================================================================
+
+
+def _git(repo, *args):
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+
+@pytest.mark.unit
+def test_paths_with_spaces_and_renames_are_exact(sample_git_repo):
+    (sample_git_repo / "old name.txt").write_text("x")
+    _git(sample_git_repo, "add", "old name.txt")
+    _git(sample_git_repo, "commit", "-m", "add file")
+    _git(sample_git_repo, "mv", "old name.txt", "new name.txt")
+    (sample_git_repo / 'odd "quoted" file.txt').write_text("y")
+
+    dirty = get_git_context_enhanced(str(sample_git_repo))["dirty_files"]
+
+    assert dirty["staged"] == ["new name.txt"]
+    assert dirty["untracked"] == ['odd "quoted" file.txt']
+
+
+@pytest.mark.unit
+def test_staged_and_then_modified_file_is_in_both_lists(sample_git_repo):
+    (sample_git_repo / "README.md").write_text("staged change")
+    _git(sample_git_repo, "add", "README.md")
+    (sample_git_repo / "README.md").write_text("another change")
+
+    dirty = get_git_context_enhanced(str(sample_git_repo))["dirty_files"]
+
+    assert dirty["staged"] == ["README.md"]
+    assert dirty["unstaged"] == ["README.md"]
+
+
+@pytest.mark.unit
+def test_ahead_and_behind_counts_against_a_real_remote(tmp_path, sample_git_repo):
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "--bare", str(remote))
+    _git(sample_git_repo, "remote", "add", "origin", str(remote))
+    branch = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=sample_git_repo, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    _git(sample_git_repo, "push", "-u", "origin", branch)
+
+    # One commit only on the remote (made from a second clone), two only here.
+    other = tmp_path / "other"
+    _git(tmp_path, "clone", str(remote), str(other))
+    _git(other, "config", "user.email", "t@example.com")
+    _git(other, "config", "user.name", "T")
+    (other / "theirs.txt").write_text("t")
+    _git(other, "add", "theirs.txt")
+    _git(other, "commit", "-m", "theirs")
+    _git(other, "push", "origin", branch)
+    for name in ("a.txt", "b.txt"):
+        (sample_git_repo / name).write_text(name)
+        _git(sample_git_repo, "add", name)
+        _git(sample_git_repo, "commit", "-m", name)
+    _git(sample_git_repo, "fetch", "origin")
+
+    context = get_git_context_enhanced(str(sample_git_repo))
+
+    assert context["remote_branch"] == f"origin/{branch}"
+    assert (context["ahead_count"], context["behind_count"]) == (2, 1)
+    assert f"Tracking: origin/{branch} [↑2 ↓1]" in format_git_context_enhanced(context)
+
+
+@pytest.mark.unit
+def test_stashes_are_listed_with_descriptions(sample_git_repo):
+    for message in ("first try at login", "second try at login"):
+        (sample_git_repo / "README.md").write_text(message)
+        _git(sample_git_repo, "stash", "push", "-m", message)
+
+    context = get_git_context_enhanced(str(sample_git_repo))
+
+    assert context["stash_count"] == 2
+    assert [s["ref"] for s in context["stashes"]] == ["stash@{0}", "stash@{1}"]
+    assert context["stashes"][0]["message"].endswith("second try at login")
+    formatted = format_git_context_enhanced(context)
+    assert "Stashes: 2" in formatted
+    assert "stash@{0}: " in formatted and "second try at login" in formatted
+
+
+@pytest.mark.unit
+def test_no_stashes_gives_an_empty_list(sample_git_repo):
+    context = get_git_context_enhanced(str(sample_git_repo))
+    assert context["stash_count"] == 0
+    assert context["stashes"] == []
+    assert "Stash" not in format_git_context_enhanced(context)
+
+
+def _dirty_context(**dirty):
+    files = {"staged": [], "unstaged": [], "untracked": []}
+    files.update(dirty)
+    return {
+        "is_git_repo": True, "branch": "main", "commit_hash": "abc1234",
+        "is_clean": False, "dirty_files": files, "error": None,
+    }
+
+
+@pytest.mark.unit
+def test_format_lists_dirty_file_paths():
+    formatted = format_git_context_enhanced(_dirty_context(
+        staged=["src/main.py"], unstaged=["src/utils.py"], untracked=["notes.txt"],
+    ))
+    assert "Status: 1 staged, 1 unstaged, 1 untracked" in formatted
+    assert "  Staged: src/main.py" in formatted
+    assert "  Unstaged: src/utils.py" in formatted
+    assert "  Untracked: notes.txt" in formatted
+
+
+@pytest.mark.unit
+def test_format_caps_long_path_lists():
+    untracked = [f"file{i}.txt" for i in range(12)]
+    formatted = format_git_context_enhanced(_dirty_context(untracked=untracked))
+    assert "  Untracked: file0.txt, file1.txt, file2.txt, file3.txt, file4.txt (+7 more)" in formatted
+    assert "file5.txt" not in formatted
+
+
+@pytest.mark.unit
+def test_format_shows_at_most_three_stashes():
+    context = _dirty_context()
+    context["stash_count"] = 5
+    context["stashes"] = [{"ref": f"stash@{{{i}}}", "message": f"On main: s{i}"} for i in range(5)]
+    formatted = format_git_context_enhanced(context)
+    assert "Stashes: 5" in formatted
+    assert "stash@{2}: On main: s2" in formatted
+    assert "stash@{3}" not in formatted
+
+
+@pytest.mark.unit
+def test_enhanced_git_context_is_under_50ms(sample_git_repo):
+    import time
+
+    (sample_git_repo / "README.md").write_text("change")
+    get_git_context_enhanced(str(sample_git_repo))  # warm up
+    timings = []
+    for _ in range(5):  # best of 5
+        start = time.perf_counter()
+        get_git_context_enhanced(str(sample_git_repo))
+        timings.append((time.perf_counter() - start) * 1000)
+    assert min(timings) < 50
