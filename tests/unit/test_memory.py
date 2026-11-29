@@ -1436,3 +1436,66 @@ class TestProjectMemoryGitSafety2:
         manager = MemoryManager()
         manager.load_all()
         assert manager.directory.patterns == []
+
+
+class TestProjectMemoryGitSafety3:
+    def _repo(self, tmp_path, monkeypatch):
+        import subprocess
+
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        monkeypatch.setenv("HOME", str(home))
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        monkeypatch.chdir(repo)
+        return repo
+
+    def _save(self, command="pytest"):
+        manager = MemoryManager()
+        manager.load_all()
+        manager.update_memory("q", command, "", True)
+        manager.save_all()
+
+    @pytest.mark.unit
+    def test_leading_space_rule_does_not_count(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        (repo / ".hai").mkdir()
+        (repo / ".hai" / ".gitignore").write_text(" context.json\n")
+        self._save()
+        assert (repo / ".hai" / ".gitignore").read_text() == " context.json\ncontext.json\n"
+
+    @pytest.mark.unit
+    def test_hais_own_file_is_not_updated_once_git_tracks_it(self, tmp_path, monkeypatch):
+        import subprocess
+
+        repo = self._repo(tmp_path, monkeypatch)
+        self._save("first")
+        subprocess.run(["git", "add", "-f", ".hai/context.json"], cwd=repo, check=True)
+        before = (repo / ".hai" / "context.json").read_text()
+        self._save("second")
+        assert (repo / ".hai" / "context.json").read_text() == before
+
+    @pytest.mark.unit
+    def test_a_git_failure_counts_as_tracked(self, tmp_path, monkeypatch):
+        from hai_sh.memory import DirectoryMemory as DM
+
+        repo = self._repo(tmp_path, monkeypatch)
+        (repo / ".git" / "index").write_bytes(b"not an index")
+        assert DM._tracked_by_git(repo, ".hai/context.json") is True
+
+    @pytest.mark.unit
+    def test_outside_git_nothing_is_tracked(self, tmp_path, monkeypatch):
+        from hai_sh.memory import DirectoryMemory as DM
+
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        assert DM._tracked_by_git(plain, ".hai/context.json") is False
+
+    @pytest.mark.unit
+    def test_a_fifo_gitignore_is_not_opened(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        (repo / ".hai").mkdir()
+        os.mkfifo(repo / ".hai" / ".gitignore")
+        self._save()  # must return, not hang
+        assert not (repo / ".hai" / "context.json").exists()

@@ -512,7 +512,13 @@ class DirectoryMemory:
             return False  # no git: nothing can track it
         except (OSError, subprocess.TimeoutExpired):
             return True  # can't tell: don't risk overwriting the project's file
-        return result.returncode == 0
+        if result.returncode == 0:
+            return True
+        # 1: not tracked. Otherwise git failed; only "not a repository"
+        # means nothing tracks it, anything else means it can't tell.
+        if result.returncode == 1:
+            return False
+        return b"not a git repository" not in result.stderr
 
     def save(self, directory: Path) -> None:
         """
@@ -536,12 +542,12 @@ class DirectoryMemory:
             context_file = hai_dir / "context.json"
             if context_file.is_symlink():
                 return
-            # Unless the file is already hai's own, make sure git doesn't
-            # track it (it may be the project's, or deleted locally but still
-            # in the index, or in a repository rooted above this project)
-            if self._read_signed(directory) is None and self._tracked_by_git(
-                directory, ".hai/context.json"
-            ):
+            # Git mustn't track it: an ignore rule doesn't apply to a tracked
+            # file, so it could be the project's own, or hai's own that was
+            # force-added (then every save would be ready to commit). This
+            # also covers a file deleted locally but still in the index, and
+            # a repository rooted above this project.
+            if self._tracked_by_git(directory, ".hai/context.json"):
                 return
             if not self._ensure_gitignored(hai_dir / ".gitignore"):
                 return
@@ -579,8 +585,8 @@ class DirectoryMemory:
         or add "context.json" to one the project already has. False if that
         can't be done safely (a symlink, say), and then nothing is saved.
         """
-        if gitignore.is_symlink():
-            return False
+        if gitignore.is_symlink() or (gitignore.exists() and not gitignore.is_file()):
+            return False  # a link, a FIFO (opening it would hang), a directory
         try:
             fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
         except FileExistsError:
@@ -592,7 +598,8 @@ class DirectoryMemory:
             # undoes an earlier "*".
             ignored = False
             for line in content.splitlines():
-                rule = line.strip()
+                # Git ignores trailing spaces, not leading ones
+                rule = line.rstrip()
                 if not rule or rule.startswith("#"):
                     continue
                 negated = rule.startswith("!")
