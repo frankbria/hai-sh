@@ -828,16 +828,19 @@ context = window - reply - instructions - request - margin   (at most max_contex
 ```
 
 - **window**: `providers.ollama.options.num_ctx`, or 4096 if unset; 128,000
-  for OpenAI and 200,000 for Anthropic. With `provider_priority`, the smallest.
+  for OpenAI and 200,000 for Anthropic.
 - **reply**: `options.num_predict` for Ollama (default 1024), `max_tokens` for
   OpenAI and Anthropic.
+
+With `provider_priority`, this is worked out for each provider and the
+tightest one is used, since any of them may answer.
 - **margin**: 5% of the window, at least 64 tokens.
 
 Tokens are estimated at 3 characters each, rounded up, which errs on the side
 of a shorter prompt. Context sources are kept in priority order (directory,
 git, history, environment, files, memory). One that doesn't fit is cut at a
-line if more than 20 tokens are left, and left out otherwise; a smaller one
-after it can still use what's left. `hai --debug` shows the budget and what
+line if more than 20 tokens are left, and left out otherwise; the ones after
+it can still use what's left. `hai --debug` shows the budget and what
 was cut. If even hai's instructions and your request don't fit (a very small
 `num_ctx`), hai prints a warning.
 
