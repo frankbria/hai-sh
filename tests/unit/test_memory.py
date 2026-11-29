@@ -1046,3 +1046,23 @@ def test_a_request_holding_a_password_option_is_not_stored():
     memory = SessionMemory()
     memory.add_interaction("why does mysql -u root -p" + "Open" + "Sesame42 fail", "", "", True)
     assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_entries_saved_before_the_filter_are_hidden_when_shown():
+    memory = SessionMemory()
+    memory.interactions = [{
+        "query": "log in", "command": "docker login -u me -p " + "open" + "sesame42 r.io",
+        "result": "", "success": True, "timestamp": time.time(),
+    }]
+    assert "esame42" not in memory.format_for_context()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_a_command_quoted_inside_a_request_is_checked(quote):
+    memory = SessionMemory()
+    memory.add_interaction(
+        f"why does {quote}docker login -u me -p " + "open" + f"sesame42 r.io{quote} fail", "", "", True
+    )
+    assert "esame42" not in json.dumps(memory.interactions)

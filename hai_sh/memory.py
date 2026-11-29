@@ -59,8 +59,11 @@ def _request_holds_password(query: str) -> bool:
     keywords alone don't count: "how do I change my password" is fine."""
     from hai_sh.context import _has_inline_basic_auth, _has_password_option
 
-    if _has_inline_basic_auth(query) or _has_password_option(query):
-        return True
+    # A command quoted inside the request is one shell word; check it with the
+    # quotes removed too
+    for text in (query, re.sub(r"""['"`]""", " ", query)):
+        if _has_inline_basic_auth(text) or _has_password_option(text):
+            return True
     return bool(re.search(r"-p\S+", query) and "mysql" in query.lower())
 
 
@@ -361,8 +364,10 @@ class SessionMemory:
 
         # Show last few interactions
         for interaction in self.interactions[-5:]:
-            query = interaction.get("query", "")
-            command = interaction.get("command", "")
+            # Checked again here: entries saved before a filter existed, or by
+            # an older hai, mustn't reach the prompt either
+            query = _stored_query(interaction.get("query", ""))
+            command = _stored_command(interaction.get("command", ""))
             if len(query) > 80:
                 query = query[:77] + "..."
             # Truncate long commands
