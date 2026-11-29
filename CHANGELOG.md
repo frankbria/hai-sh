@@ -169,6 +169,11 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- `hai --app-mode` failed with "Extra inputs are not permitted" whenever the
+  config produced a warning (for example a provider without an API key):
+  the warnings were left in the config passed to validation (#92). They're
+  now shown and taken out.
+
 - **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
   appended their own context lines after hai's system prompt, which already
   holds the context, so the model saw the directory twice and a bogus
