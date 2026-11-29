@@ -878,6 +878,9 @@ def _remember_in_session(memory_manager, query: str, command: str) -> None:
         # what they held when this run started, over newer saves.
         if memory_manager.enabled and memory_manager.session_enabled:
             memory_manager.session.save()
+            # The shell binding saves only here, so the size check runs here too
+            if memory_manager._cleanup_due():
+                memory_manager.cleanup_old_memory()
     except Exception as e:  # memory is a convenience; the answer was given
         _logger.debug("Could not save session memory: %s", e)
 
@@ -970,6 +973,16 @@ def main():
         # Initialize memory manager
         memory_manager = MemoryManager(config)
         memory_manager.load_all()
+        if debug_mode:
+            stats = memory_manager.get_memory_stats()
+            disk = stats["disk_bytes"]
+            print(
+                f"Debug: memory: {stats['session_count']} session interactions,"
+                f" {stats['session_files']} session files, {stats['preference_patterns']}"
+                f" preferences; ~/.hai uses {disk['total'] // 1024} KB of"
+                f" {stats['limit_bytes'] // (1024 * 1024)} MB",
+                file=sys.stderr,
+            )
 
         # Determine color settings for status messages
         use_colors = should_use_color() and not args.no_color
