@@ -695,3 +695,53 @@ def test_repo_without_commits(tmp_path):
     assert context["is_git_repo"] is True
     assert context["commit_hash"] is None
     assert context["recent_commits"] == []
+
+
+@pytest.mark.unit
+def test_log_show_signature_lines_are_not_commits(sample_git_repo):
+    _git(sample_git_repo, "config", "log.showSignature", "true")
+    head = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        cwd=sample_git_repo, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+
+    context = get_git_context_enhanced(str(sample_git_repo))
+
+    assert context["commit_hash"] == head
+    assert all("\0" not in c["hash"] and " " not in c["hash"] for c in context["recent_commits"])
+
+
+@pytest.mark.unit
+def test_bare_repository_is_still_a_git_repo(tmp_path):
+    bare = tmp_path / "bare.git"
+    _git(tmp_path, "init", "--bare", str(bare))
+
+    context = get_git_context_enhanced(str(bare))
+
+    assert context["is_git_repo"] is True
+    assert context["dirty_files"] == {"staged": [], "unstaged": [], "untracked": []}
+
+
+@pytest.mark.unit
+def test_recent_commits_come_from_the_commit_status_saw(sample_git_repo, monkeypatch):
+    """If HEAD moves between the two git calls, the log still matches the status."""
+    from hai_sh import context as ctx
+
+    first = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        cwd=sample_git_repo, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    real_parse = ctx._parse_status_v2
+
+    def parse_then_commit(output):
+        info = real_parse(output)
+        (sample_git_repo / "late.txt").write_text("x")
+        _git(sample_git_repo, "add", "late.txt")
+        _git(sample_git_repo, "commit", "-m", "late commit")
+        return info
+
+    monkeypatch.setattr(ctx, "_parse_status_v2", parse_then_commit)
+    context = get_git_context_enhanced(str(sample_git_repo))
+
+    assert context["commit_hash"] == first
+    assert context["recent_commits"][0]["message"] != "late commit"

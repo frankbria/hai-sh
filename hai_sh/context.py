@@ -1419,13 +1419,17 @@ def _get_stashes(directory: str) -> list[dict[str, str]]:
     return stashes
 
 
-def _get_recent_commits(directory: str, max_commits: int = 5) -> list[dict[str, str]]:
+def _get_recent_commits(
+    directory: str, max_commits: int = 5, revision: str = "HEAD"
+) -> list[dict[str, str]]:
     """
     Get recent commit history.
 
     Args:
         directory: Git repository directory
         max_commits: Maximum number of commits to return
+        revision: Commit to start from (the one `git status` reported, so the
+            log matches it even if HEAD moves in between)
 
     Returns:
         list: List of dicts with 'hash' (abbreviated) and 'message' keys
@@ -1433,12 +1437,15 @@ def _get_recent_commits(directory: str, max_commits: int = 5) -> list[dict[str, 
     if max_commits <= 0:
         return []
     output = _run_git_bytes(
-        directory, "log", f"-{max_commits}", "--no-decorate", "--format=%h%x00%s"
+        directory, "log", f"-{max_commits}", "--no-decorate", "--no-show-signature",
+        "--format=%h%x00%s", revision, "--",
     )
     commits = []
     for line in (output or "").split("\n"):
-        hash_val, _, message = line.partition("\0")
-        if hash_val:
+        hash_val, sep, message = line.partition("\0")
+        # Lines without the separator aren't commit records (e.g. signature
+        # output when log.showSignature is set).
+        if sep and hash_val:
             commits.append({"hash": hash_val, "message": message})
     return commits
 
@@ -1515,7 +1522,10 @@ def get_git_context_enhanced(
         # so the whole context takes three git processes (each ~10 ms on macOS).
         status = _run_git_bytes(directory, "status", "--porcelain=v2", "--branch", "-z")
         if status is None:
-            # Not a git repository (or git failed there)
+            # Not a repository, or one without a work tree (a bare repository),
+            # where status fails but branch and commit still exist.
+            basic = get_git_context(directory)
+            context.update(basic)
             return context
 
         info = _parse_status_v2(status)
@@ -1537,7 +1547,7 @@ def get_git_context_enhanced(
         context["stash_count"] = len(context["stashes"])
 
         if info["oid"]:
-            context["recent_commits"] = _get_recent_commits(directory, max_commits)
+            context["recent_commits"] = _get_recent_commits(directory, max_commits, info["oid"])
             # The newest commit's abbreviation is HEAD's, as `rev-parse --short`
             # would give; without commits in the list, fall back to 7 characters.
             if context["recent_commits"]:
