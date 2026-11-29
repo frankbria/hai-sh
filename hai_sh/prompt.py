@@ -1422,17 +1422,19 @@ def collect_context(
     memory_enabled = memory_config.get("enabled", True)
 
     if memory_enabled and memory_manager:
-        # Session memory
-        if include_session_memory:
-            session_ctx = memory_manager.session.format_for_context()
-            if session_ctx:
-                context_parts["memory_session"] = session_ctx
-
-        # Directory memory
-        if include_dir_memory:
-            dir_ctx = memory_manager.directory.format_for_context()
-            if dir_ctx:
-                context_parts["memory_dir"] = dir_ctx
+        # A memory store that fails to read is skipped, like any other source.
+        for key, enabled, store in (
+            ("memory_session", include_session_memory, "session"),
+            ("memory_dir", include_dir_memory, "directory"),
+        ):
+            if not enabled:
+                continue
+            try:
+                text = getattr(memory_manager, store).format_for_context()
+            except Exception:
+                continue
+            if text:
+                context_parts[key] = text
 
     # Keep the sources the request needs (all of them when unsure)
     context_parts, relevance = select_relevant_parts(context_parts, query, relevance_threshold)

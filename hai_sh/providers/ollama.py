@@ -129,10 +129,15 @@ class OllamaProvider(BaseLLMProvider):
 
             system_prompt = f"{system_prompt.rstrip()}\n\n{RESPONSE_SCHEMA_HINT}"
 
-        if self.system_field and system_prompt and system_prompt.strip():
-            payload_prompt = self._format_prompt(prompt, context, None)
+        # hai's system prompt already holds the context
+        # (prompt.build_system_prompt); context lines are only added here
+        # when there's no system prompt to carry them.
+        has_system = bool(system_prompt and system_prompt.strip())
+        prompt_context = None if has_system else context
+        if self.system_field and has_system:
+            payload_prompt = self._format_prompt(prompt, None, None)
         else:
-            payload_prompt = self._format_prompt(prompt, context, system_prompt)
+            payload_prompt = self._format_prompt(prompt, prompt_context, system_prompt)
 
         options: dict[str, Any] = {"temperature": self.temperature}
         options.update(self.extra_options)
