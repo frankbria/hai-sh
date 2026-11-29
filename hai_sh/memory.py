@@ -11,6 +11,7 @@ This module provides a three-tier memory system for maintaining context:
 import hashlib
 import hmac
 import fcntl
+import fnmatch
 import json
 import os
 import subprocess
@@ -484,7 +485,7 @@ class DirectoryMemory:
             if context_file.stat().st_size > self.max_size_bytes + 1024:
                 return None
             data = json.loads(context_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
         if not isinstance(data, dict):
             return None
@@ -501,11 +502,14 @@ class DirectoryMemory:
 
     @staticmethod
     def _tracked_by_git(directory: Path, relative: str) -> bool:
+        """True if git tracks the path (in the index, even if deleted)."""
         try:
             result = subprocess.run(
-                ["git", "ls-files", "--error-unmatch", relative],
+                ["git", "ls-files", "--error-unmatch", "--", relative],
                 cwd=directory, capture_output=True, timeout=5,
             )
+        except FileNotFoundError:
+            return False  # no git: nothing can track it
         except (OSError, subprocess.TimeoutExpired):
             return True  # can't tell: don't risk overwriting the project's file
         return result.returncode == 0
@@ -532,11 +536,11 @@ class DirectoryMemory:
             context_file = hai_dir / "context.json"
             if context_file.is_symlink():
                 return
-            if (
-                context_file.exists()
-                and self._read_signed(directory) is None
-                and (directory / ".git").exists()
-                and self._tracked_by_git(directory, ".hai/context.json")
+            # Unless the file is already hai's own, make sure git doesn't
+            # track it (it may be the project's, or deleted locally but still
+            # in the index, or in a repository rooted above this project)
+            if self._read_signed(directory) is None and self._tracked_by_git(
+                directory, ".hai/context.json"
             ):
                 return
             if not self._ensure_gitignored(hai_dir / ".gitignore"):
@@ -589,10 +593,12 @@ class DirectoryMemory:
             ignored = False
             for line in content.splitlines():
                 rule = line.strip()
-                if rule in ("*", "*.json", "context.json", "/context.json"):
-                    ignored = True
-                elif rule in ("!*", "!*.json", "!context.json", "!/context.json"):
-                    ignored = False
+                if not rule or rule.startswith("#"):
+                    continue
+                negated = rule.startswith("!")
+                pattern = rule.lstrip("!").lstrip("/")
+                if "/" not in pattern.rstrip("/") and fnmatch.fnmatchcase("context.json", pattern):
+                    ignored = not negated
             if not ignored:
                 with open(gitignore, "a") as f:
                     f.write(("\n" if content and not content.endswith("\n") else "") + "context.json\n")

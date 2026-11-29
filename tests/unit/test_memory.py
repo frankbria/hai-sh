@@ -1370,3 +1370,69 @@ class TestProjectMemoryGitSafety:
         manager = MemoryManager()
         manager.load_all()
         assert manager.directory.patterns == []
+
+
+class TestProjectMemoryGitSafety2:
+    def _project(self, tmp_path, monkeypatch):
+        import subprocess
+
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        monkeypatch.setenv("HOME", str(home))
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        return repo
+
+    def _save(self):
+        manager = MemoryManager()
+        manager.load_all()
+        manager.update_memory("q", "pytest", "", True)
+        manager.save_all()
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("negation", ["!context.*", "!*.json", "!context.json"])
+    def test_glob_negations_are_respected(self, tmp_path, monkeypatch, negation):
+        repo = self._project(tmp_path, monkeypatch)
+        monkeypatch.chdir(repo)
+        (repo / ".hai").mkdir()
+        (repo / ".hai" / ".gitignore").write_text(f"*\n{negation}\n")
+        self._save()
+        assert (repo / ".hai" / ".gitignore").read_text().endswith("context.json\n")
+        assert (repo / ".hai" / ".gitignore").read_text().count("\ncontext.json\n") == 1
+
+    @pytest.mark.unit
+    def test_a_tracked_file_deleted_locally_is_not_recreated(self, tmp_path, monkeypatch):
+        import subprocess
+
+        repo = self._project(tmp_path, monkeypatch)
+        monkeypatch.chdir(repo)
+        (repo / ".hai").mkdir()
+        (repo / ".hai" / "context.json").write_text("{}")
+        subprocess.run(["git", "add", "-f", ".hai/context.json"], cwd=repo, check=True)
+        (repo / ".hai" / "context.json").unlink()
+        self._save()
+        assert not (repo / ".hai" / "context.json").exists()
+
+    @pytest.mark.unit
+    def test_tracked_file_in_a_subproject_of_the_repo_is_respected(self, tmp_path, monkeypatch):
+        import subprocess
+
+        repo = self._project(tmp_path, monkeypatch)
+        sub = repo / "pkg"
+        (sub / ".hai").mkdir(parents=True)
+        (sub / ".hai" / "context.json").write_text('{"team": 1}')
+        subprocess.run(["git", "add", "-f", "pkg/.hai/context.json"], cwd=repo, check=True)
+        monkeypatch.chdir(sub)
+        self._save()
+        assert (sub / ".hai" / "context.json").read_text() == '{"team": 1}'
+
+    @pytest.mark.unit
+    def test_deeply_nested_json_is_just_ignored(self, tmp_path, monkeypatch):
+        repo = self._project(tmp_path, monkeypatch)
+        monkeypatch.chdir(repo)
+        (repo / ".hai").mkdir()
+        (repo / ".hai" / "context.json").write_text("[" * 50_000 + "]" * 50_000)
+        manager = MemoryManager()
+        manager.load_all()
+        assert manager.directory.patterns == []
