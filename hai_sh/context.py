@@ -851,7 +851,6 @@ def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[di
 # A directory scan stops after this many entries: enough to describe any
 # directory to the model, and a few ms even when a subdirectory is huge.
 FILE_LISTING_SCAN_LIMIT = 1000
-FILE_SUMMARY_KINDS = 4
 
 
 def get_file_listing_context(
@@ -859,7 +858,8 @@ def get_file_listing_context(
     max_files: int = 20,
     max_depth: int = 1,
     show_hidden: bool = False,
-    query: Optional[str] = None
+    query: Optional[str] = None,
+    summary_top: int = 4,
 ) -> dict[str, Any]:
     """
     Collect file listing with efficient directory traversal.
@@ -985,7 +985,7 @@ def get_file_listing_context(
             kinds[kind] = kinds.get(kind, 0) + 1
         context["not_shown"] = {
             "count": len(rest),
-            "kinds": sorted(kinds.items(), key=lambda x: (-x[1], x[0]))[:FILE_SUMMARY_KINDS],
+            "kinds": sorted(kinds.items(), key=lambda x: (-x[1], x[0]))[:summary_top],
         }
 
         files = []
@@ -1483,12 +1483,28 @@ def _parse_fish_history(content: str) -> list[str]:
     return commands
 
 
+_WRAPPERS = frozenset(("sudo", "doas", "env", "time", "nohup", "exec", "command", "builtin", "nice"))
+# sudo/env options that take a value (sudo -u root, env -u NAME)
+_WRAPPER_OPTIONS_WITH_VALUE = frozenset(("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-n", "-S"))
+
+
 def _program_name(command: str) -> str:
-    """The program a command runs: skips VAR=value, sudo/env/time/nohup."""
-    for word in command.split():
+    """The program a command runs: skips VAR=value and wrappers (sudo, env,
+    time, ...) with their options."""
+    words = command.split()
+    i = 0
+    after_wrapper = False
+    while i < len(words):
+        word = words[i]
         if "=" in word.split("/")[0] and not word.startswith("-"):
-            continue  # FOO=1 make
-        if word in ("sudo", "env", "time", "nohup", "exec", "command", "builtin", "nice"):
+            i += 1  # FOO=1 make
+            continue
+        if word in _WRAPPERS:
+            after_wrapper = True
+            i += 1
+            continue
+        if after_wrapper and word.startswith("-"):
+            i += 2 if word in _WRAPPER_OPTIONS_WITH_VALUE else 1
             continue
         return os.path.basename(word)
     return ""
@@ -1591,19 +1607,23 @@ def get_shell_history(
         earlier: dict[str, int] = {}
         earlier_total = 0
         filtered_count = 0
+        in_earlier = False  # past the kept commands, counting for "Earlier"
         for command in reversed(all_commands):
-            if len(kept) >= length and earlier_total >= summary_window:
+            if in_earlier and earlier_total >= summary_window:
                 break
             if len(command) > HISTORY_MAX_COMMAND_LENGTH or _is_sensitive_command(command):
-                if len(kept) < length:
+                if not in_earlier:
                     filtered_count += 1
                 continue
-            if kept and kept[-1] == command:
-                repeats[-1] += 1
+            if not in_earlier and kept and kept[-1] == command:
+                repeats[-1] += 1  # the run goes on
             elif len(kept) < length:
                 kept.append(command)
                 repeats.append(1)
             else:
+                in_earlier = True
+                if earlier_total >= summary_window:
+                    break
                 program = _program_name(command)
                 if program:
                     earlier[program] = earlier.get(program, 0) + 1

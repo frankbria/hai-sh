@@ -107,3 +107,37 @@ def test_collect_context_uses_the_summary_settings(monkeypatch, tmp_path):
     assert "Earlier (5 commands): git 5" in on
     off = collect_context(config={"context": {**base, "history_summary_window": 0}}, query="x")["shell_history"]
     assert "Earlier" not in off
+
+
+@pytest.mark.unit
+def test_last_slot_keeps_its_repeat_count(monkeypatch, tmp_path):
+    _history(monkeypatch, tmp_path, ["git status"] * 3)
+    context = get_shell_history(length=1, summary_window=0)
+    assert context["repeats"] == [3]
+    assert "git status (×3)" in format_shell_history(context)
+
+
+@pytest.mark.unit
+def test_a_run_is_not_joined_across_other_commands(monkeypatch, tmp_path):
+    _history(monkeypatch, tmp_path, ["git status", "ls", "git status"])
+    context = get_shell_history(length=1, summary_window=100)
+    assert context["repeats"] == [1]
+    assert context["earlier"] == [("git", 1), ("ls", 1)]
+
+
+@pytest.mark.unit
+def test_sudo_options_are_skipped_for_the_program_name():
+    from hai_sh.context import _program_name
+
+    assert _program_name("sudo -u root apt update") == "apt"
+    assert _program_name("sudo -E make install") == "make"
+    assert _program_name("env -i FOO=1 python x.py") == "python"
+
+
+@pytest.mark.unit
+def test_file_summary_uses_summary_top(tmp_path):
+    for ext in ("a", "b", "c", "d"):
+        for i in range(3):
+            (tmp_path / f"{ext}{i}.{ext}").write_text("")
+    context = get_file_listing_context(str(tmp_path), max_files=1, max_depth=0, summary_top=1)
+    assert len(context["not_shown"]["kinds"]) == 1

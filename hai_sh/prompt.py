@@ -1395,6 +1395,7 @@ def collect_context(
                 max_depth=file_max_depth,
                 show_hidden=file_show_hidden,
                 query=query or None,
+                summary_top=context_config.get("summary_top", 5),
             )
             formatted_files = format_file_listing_context(files_context)
             if formatted_files:
