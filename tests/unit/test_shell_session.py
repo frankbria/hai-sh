@@ -93,10 +93,16 @@ def test_format_is_empty_without_anything():
 @pytest.mark.unit
 def test_collection_is_fast():
     raw = "".join(f"alias a{i}='echo {i} && ls -la /tmp'\n" for i in range(300))
-    start = time.perf_counter()
-    get_shell_aliases(raw)
-    get_session_env_vars()
-    assert (time.perf_counter() - start) * 1000 < 50
+    # Best of five: a shared CI runner can stall one pass (a macOS py3.9 job
+    # once took 53 ms against a usual 7 ms), but it won't stall all five,
+    # while a real slowdown in the code makes every pass slow.
+    timings = []
+    for _ in range(5):
+        start = time.perf_counter()
+        get_shell_aliases(raw)
+        get_session_env_vars()
+        timings.append((time.perf_counter() - start) * 1000)
+    assert min(timings) < 50
 
 
 @pytest.mark.unit
