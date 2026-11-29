@@ -116,7 +116,11 @@ def redact_sensitive_output(output: str) -> str:
     # Pattern 11: Generic long alphanumeric strings (likely keys/tokens)
     # Only redact if they appear after common key indicators
     redacted = re.sub(
-        r'([A-Z_]+(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)\s*[:=]\s*)([a-zA-Z0-9+/=]{20,})',
+        # (?<![A-Z_]) starts a match only where an uppercase run begins.
+        # Without it, a long uppercase run is rescanned from every position
+        # (32 KB took ~11 s); the matches are the same, since re.sub already
+        # takes the leftmost one, which is at the start of the run.
+        r'(?<![A-Z_])([A-Z_]+(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)\s*[:=]\s*)([a-zA-Z0-9+/=]{20,})',
         r'\1***CREDENTIAL_REDACTED***',
         redacted
     )

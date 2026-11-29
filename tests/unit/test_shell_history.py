@@ -631,3 +631,63 @@ def test_huge_history_is_collected_in_under_100ms(monkeypatch, tmp_path):
 
     assert len(context["commands"]) == 100
     assert min(timings) < 100
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_quoted_basic_auth_with_spaces_is_sensitive(quote):
+    user = quote + "Alice Smith:" + "open" + "sesame42" + quote
+    assert _is_sensitive_command(" ".join(["curl", "-u", user, "https://example.com"]))
+    assert _is_sensitive_command(" ".join(["curl", "--user=" + user, "https://example.com"]))
+
+
+@pytest.mark.unit
+def test_tail_cut_inside_a_zsh_multiline_entry_drops_the_whole_entry(monkeypatch, tmp_path):
+    """Continuation lines of an entry cut by the tail window aren't commands."""
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/usr/bin/zsh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    head = ": 1700000000:0;echo old\n" * 50
+    entry = ": 1700000001:0;export PASSWORD=$(cat <<EOF\\\nsecret-part-one\\\nsecret-part-two\\\nEOF\\\n)\n"
+    tail = ": 1700000002:0;git status\n"
+    content = head + entry + tail
+    (tmp_path / ".zsh_history").write_text(content)
+    # Cut the window inside the first line of the multi-line entry.
+    cut = len(content) - content.index("PASSWORD")
+    monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", cut)
+
+    commands = get_shell_history(length=10)["commands"]
+
+    assert commands == ["git status"]
+
+
+@pytest.mark.unit
+def test_tail_cut_at_a_continuation_line_start_drops_the_rest_of_the_entry(monkeypatch, tmp_path):
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/usr/bin/zsh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    content = (
+        ": 1700000000:0;echo old\n"
+        ": 1700000001:0;export PASSWORD=\\\nsecret-value\n"
+        ": 1700000002:0;git status\n"
+    )
+    (tmp_path / ".zsh_history").write_text(content)
+    cut = len(content) - content.index("secret-value")
+    monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", cut)
+
+    assert get_shell_history(length=10)["commands"] == ["git status"]
+
+
+@pytest.mark.unit
+def test_tail_cut_exactly_at_a_line_start_keeps_that_line(monkeypatch, tmp_path):
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    content = "first\nsecond\nthird\n"
+    (tmp_path / ".bash_history").write_text(content)
+    monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", len("second\nthird\n"))
+
+    assert get_shell_history(length=10)["commands"] == ["second", "third"]

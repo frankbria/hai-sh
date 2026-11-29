@@ -75,7 +75,11 @@ Not yet published to PyPI.
   64 KiB of the history file is read, so a 200,000-line history takes a few
   milliseconds instead of ~450 ms; and a command holding anything the output
   redactor hides (API keys, GitHub tokens, `user:pass@` URLs) or `-u user:pass`
-  is filtered out before it can reach the model.
+  (quoted or not) is filtered out before it can reach the model. When the
+  64 KiB window starts inside a multi-line zsh entry, the rest of that entry
+  is dropped rather than sent as a command.
+- Output redaction took ~11 s on 32 KB of uppercase text (a regex rescanned
+  the run from every position). It's now linear, with the same matches.
 
 - The Ctrl+X Ctrl+H binding failed on every query when gum isn't installed:
   hai's "hai is thinking..." line was captured along with the JSON, so the

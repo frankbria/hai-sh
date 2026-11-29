@@ -1100,7 +1100,10 @@ def _is_sensitive_command(command: str) -> bool:
         return True
 
     # curl/wget style basic auth with the password inline: -u user:pass
-    if re.search(r'(?:^|\s)(?:-u|--user)[\s=]+[^\s:]+:\S+', command):
+    if re.search(
+        r"""(?:^|\s)(?:-u|--user)(?:=|\s*)(?:'[^']*:[^']*'|"[^"]*:[^"]*"|[^\s:'"]+:\S+)""",
+        command,
+    ):
         return True
 
     # Anything the output redactor would hide (API keys, GitHub tokens,
@@ -1118,18 +1121,47 @@ _BASH_TIMESTAMP = re.compile(r"#\d+$")
 HISTORY_TAIL_BYTES = 64 * 1024
 
 
-def _read_history_tail(path: Path, max_bytes: int = HISTORY_TAIL_BYTES) -> str:
-    """Read the last max_bytes of a history file, starting at a whole line."""
+def _read_history_tail(
+    path: Path,
+    max_bytes: Optional[int] = None,
+    continuation: Optional[bytes] = None,
+) -> str:
+    """
+    Read the last max_bytes of a history file, starting at a whole entry.
+
+    A line cut by the window is dropped. If `continuation` is given (zsh ends
+    every line but the last of a multi-line entry with a backslash), the rest
+    of an entry that began before the window is dropped too, so a fragment
+    such as the value of a multi-line PASSWORD= never looks like a command.
+    """
+    if max_bytes is None:
+        max_bytes = HISTORY_TAIL_BYTES
     with open(path, "rb") as f:
         f.seek(0, os.SEEK_END)
         size = f.tell()
         start = max(0, size - max_bytes)
-        f.seek(start)
+        # Also read the two bytes before the window, to tell whether it starts
+        # a line and whether the line before it continues into it.
+        lead = min(2, start)
+        f.seek(start - lead)
         data = f.read()
+    before, data = data[:lead], data[lead:]
+
     if start > 0:
-        # We landed mid-line (or mid-character); drop up to the first newline.
-        newline = data.find(b"\n")
-        data = data[newline + 1:] if newline != -1 else b""
+        if before.endswith(b"\n"):
+            in_entry = continuation is not None and before.endswith(continuation + b"\n")
+        else:
+            newline = data.find(b"\n")
+            if newline == -1:
+                return ""
+            in_entry = continuation is not None and data[:newline].endswith(continuation)
+            data = data[newline + 1:]
+        if in_entry:
+            lines = data.split(b"\n")
+            i = 0
+            while i < len(lines) and lines[i].endswith(continuation):
+                i += 1
+            data = b"\n".join(lines[i + 1:])
     return data.decode("utf-8", errors="replace")
 
 
@@ -1277,7 +1309,9 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
 
         # Read history file
         try:
-            content = _read_history_tail(history_path)
+            content = _read_history_tail(
+                history_path, continuation=b"\\" if shell_type == "zsh" else None
+            )
         except PermissionError:
             context["error"] = "Permission denied reading history file"
             return context
