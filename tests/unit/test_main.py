@@ -909,3 +909,23 @@ def test_main_budgets_for_the_provider_that_answers():
                             with patch('sys.stdout', new_callable=io.StringIO):
                                 main()
     assert "context window" not in err.getvalue()
+
+
+@pytest.mark.unit
+def test_main_reports_a_bad_context_setting():
+    mock_config = {
+        'provider': 'ollama',
+        'providers': {'ollama': {'model': 'gemma4:e2b'}},
+        'context': {'history_length': 1000},
+    }
+    result = Mock(provider=Mock(), provider_name='ollama', had_fallback=False)
+    reply = {"conversation": "Nothing to run.", "command": "", "confidence": 90}
+    with patch('sys.argv', ['hai', 'hello']):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.load_config', return_value=mock_config):
+                with patch('hai_sh.__main__.get_available_provider', return_value=result):
+                    with patch('hai_sh.__main__.generate_with_retry', return_value=reply):
+                        with patch('sys.stderr', new_callable=io.StringIO) as err:
+                            with patch('sys.stdout', new_callable=io.StringIO):
+                                main()
+    assert "context.history_length is not valid" in err.getvalue()

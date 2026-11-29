@@ -827,6 +827,18 @@ up, which is why it's short. `0` turns the cache off. At most 50 entries are
 kept. hai runs git with `--no-optional-locks`, so it never rewrites your
 index.
 
+### More context settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `include_file_listing` | `true` | List the current directory's files (filtered by the request) |
+| `file_listing_max_files` | `20` | At most this many entries (0-1000) |
+| `file_listing_max_depth` | `1` | How deep to look below the current directory (0-10) |
+| `file_listing_show_hidden` | `false` | Include dotfiles |
+| `include_session_memory` | `true` | This terminal's recent hai requests (see [Memory Settings](#memory-settings)) |
+| `include_directory_memory` | `true` | Commands you ran in this project |
+| `context_relevance_threshold` | `0.3` | How much of the request's wording (0-1) a source must share to be kept when the request doesn't clearly need it. hai keeps the sources a request names ("branch" means git, "file" means the listing) whatever their score, and keeps everything when the request points nowhere. `0` keeps every source. |
+
 ### Summaries: `history_summary_window`, `summary_top`
 
 Long context is condensed rather than cut:
@@ -1446,6 +1458,18 @@ hai --version
 # See any warnings
 hai --help
 ```
+
+### Context and memory settings
+
+A value in `context` or `memory` that's out of range is reported when hai
+starts and set to the nearest allowed value; one of the wrong type is
+reported and replaced by the setting's default:
+
+```
+Config: context.history_length is not valid (Input should be less than or equal to 100); using 100.
+```
+
+An unknown key there (often a typo) is reported as having no effect.
 
 ### Validation Errors
 

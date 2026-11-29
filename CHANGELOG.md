@@ -87,6 +87,13 @@ Not yet published to PyPI.
   now runs git with `--no-optional-locks`, so `git status` never rewrites
   your index.
 
+- **v0.2 settings are checked and documented** (#52): a `context` or
+  `memory` value of the wrong type or out of range is reported at startup
+  and replaced by its default, and an unknown key there (a typo) is
+  reported. Before, the CLI used whatever it found. New configs from
+  `hai --init` include the context and memory sections, and
+  CONFIGURATION.md documents every context setting.
+
 - **Long context is summarised** (#49): a run of the same command in
   history is one line (`git status (×3)`), the 100 commands before the
   newest ones are summed up by program
