@@ -409,8 +409,8 @@ providers:
   # Ollama Configuration (Local)
   ollama:
     base_url: "http://localhost:11434"
-    model: "llama3.2"           # Model to use
-    # Install models: ollama pull llama3.2
+    model: "gemma4:e2b"         # Model to use
+    # Install models: ollama pull gemma4:e2b
 
 # Context Settings
 context:
@@ -466,10 +466,11 @@ Ollama provides free, local LLM access:
 
 3. **Pull a Model**:
    ```bash
-   ollama pull llama3.2
-   # or
-   ollama pull mistral
+   hai-model pull gemma4:e2b   # or: ollama pull gemma4:e2b
    ```
+   `hai-model` shows the download size, free disk space and licence before it
+   asks. If you skip this step, `hai` offers the download the first time you
+   use it. `hai-model list` shows the other models hai has been tested with.
 
 4. **Test Ollama**:
    ```bash
@@ -484,7 +485,7 @@ Ollama provides free, local LLM access:
    providers:
      ollama:
        base_url: "http://localhost:11434"
-       model: "llama3.2"
+       model: "gemma4:e2b"
    ```
 
 ---
@@ -674,8 +675,11 @@ ollama serve
 # In another terminal, test
 ollama list
 
+# Check Ollama and the configured model
+hai-model status
+
 # Pull a model if needed
-ollama pull llama3.2
+hai-model pull gemma4:e2b
 
 # Test hai with Ollama
 hai "test ollama connection"
@@ -712,7 +716,7 @@ providers:
     model: "gpt-4o-mini"  # Faster than gpt-4
 
   ollama:
-    model: "mistral"  # Smaller than llama3.2
+    model: "qwen2.5-coder:1.5b"  # Smaller and faster, less accurate
 
 # Or use local Ollama for instant responses
 provider: "ollama"

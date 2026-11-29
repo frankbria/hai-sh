@@ -53,6 +53,7 @@ dev = [
 [project.scripts]
 hai = "hai_sh.__main__:main"
 hai-install-shell = "hai_sh.install_shell:main"
+hai-model = "hai_sh.model_cli:main"
 
 [project.urls]
 Repository = "https://github.com/frankbria/hai-sh"
@@ -60,10 +61,11 @@ Issues = "https://github.com/frankbria/hai-sh/issues"
 Documentation = "https://github.com/frankbria/hai-sh#readme"
 
 [tool.setuptools]
-packages = ["hai_sh", "hai_sh.providers", "hai_sh.integrations"]
+packages = ["hai_sh", "hai_sh.providers", "hai_sh.integrations", "hai_sh.data"]
 
 [tool.setuptools.package-data]
 hai_sh = [
+    "data/*.yaml",
     "integrations/*.sh",
     "integrations/*.md"
 ]
@@ -95,6 +97,10 @@ markers = [
 filterwarnings = [
     "error",
     "ignore::DeprecationWarning",
+    # Apple's system Python 3.9 on macOS is built against LibreSSL, and urllib3 v2
+    # warns about that when it is imported. It is harmless for hai (HTTPS still
+    # works) and it is not ours to fix, so it must not fail the suite.
+    "ignore:urllib3 v2 only supports OpenSSL:Warning",
 ]
 
 [tool.ruff]
