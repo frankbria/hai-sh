@@ -11,6 +11,7 @@ environment to provide to the LLM, including:
 
 import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any, Optional
@@ -1049,10 +1050,30 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
     return None
 
 
-# -u/--user followed by one shell word: quoted parts, escapes and plain text.
-_USER_FLAG_ARGUMENT = re.compile(
-    r"""(?:^|\s)(['"]?)(?:-u|--user(?![\w-]))\1(?:=|\s*)((?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])+)"""
-)
+def _has_inline_basic_auth(command: str) -> bool:
+    """
+    True if the command passes user:password to -u/--user (curl, wget).
+
+    The command is split into words the way the shell would, so any quoting
+    works: -u 'Alice Smith':pw, "--user=alice:pw", '-ualice:pw'. A short-flag
+    cluster ending in u (-su) takes the next word, as curl does.
+    """
+    try:
+        words = shlex.split(command)
+    except ValueError:  # unbalanced quotes
+        words = [w.strip("'\"") for w in command.split()]
+    for i, word in enumerate(words):
+        if word == "--user" or re.fullmatch(r"-[A-Za-z]*u", word):
+            value = words[i + 1] if i + 1 < len(words) else ""
+        elif word.startswith("--user="):
+            value = word[len("--user="):]
+        else:
+            glued = re.fullmatch(r"-[A-Za-z]*u(.+)", word)
+            value = glued.group(1) if glued else ""
+        if ":" in value:
+            return True
+    return False
+
 
 # Longer history entries are left out of the prompt: the formatter would cut
 # them to 80 characters anyway, and checking them for secrets costs time.
@@ -1109,12 +1130,9 @@ def _is_sensitive_command(command: str) -> bool:
     if re.search(r'-p\S+', command) and "mysql" in command.lower():
         return True
 
-    # curl/wget style basic auth with the password inline: -u user:pass.
-    # The argument is one shell word, which may join quoted and unquoted
-    # parts ('Alice Smith':pw), so take the whole word and look for a colon.
-    for match in _USER_FLAG_ARGUMENT.finditer(command):
-        if ":" in match.group(2):
-            return True
+    # curl/wget style basic auth with the password inline: -u user:pass
+    if _has_inline_basic_auth(command):
+        return True
 
     # Anything the output redactor would hide (API keys, GitHub tokens,
     # user:pass@ URLs, JWTs, ...) must not reach the LLM through history either.
@@ -1179,22 +1197,48 @@ def _read_history_tail(
     return data.decode("utf-8", errors="replace")
 
 
-def _parse_bash_history(lines: list[str]) -> list[str]:
+def _parse_bash_history(lines: list[str], window_cut: bool = False) -> list[str]:
     """
-    Parse bash history format (simple line-based).
+    Parse bash history.
+
+    Without timestamps, each line is a command. With HISTTIMEFORMAT set, bash
+    writes "#<epoch>" before each entry, and an entry runs until the next
+    marker: with lithist, a multi-line command keeps its newlines, so its
+    lines belong together.
 
     Args:
         lines: Lines from .bash_history file
+        window_cut: True if only the end of the file was read; lines before
+            the first timestamp are then the rest of a cut entry and dropped
 
     Returns:
         list: Parsed commands
     """
-    commands = []
+    if not any(_BASH_TIMESTAMP.match(line.strip()) for line in lines):
+        return [line.strip() for line in lines if line.strip()]
+
+    commands: list[str] = []
+    entry: Optional[list[str]] = None
+
+    def flush() -> None:
+        if entry is not None:
+            text = "\n".join(entry).strip()
+            if text:
+                commands.append(text)
+
     for line in lines:
-        line = line.strip()
-        # With HISTTIMEFORMAT set, bash writes "#<epoch>" before each command.
-        if line and not _BASH_TIMESTAMP.match(line):
-            commands.append(line)
+        stripped = line.strip()
+        if _BASH_TIMESTAMP.match(stripped):
+            flush()
+            entry = []
+        elif entry is None:
+            # Before the first timestamp: older, untimed commands, unless the
+            # window cut into an entry.
+            if stripped and not window_cut:
+                commands.append(stripped)
+        else:
+            entry.append(line.rstrip("\r"))
+    flush()
     return commands
 
 
@@ -1343,7 +1387,8 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
         else:
             # Default to bash parsing
             lines = content.split("\n")
-            all_commands = _parse_bash_history(lines)
+            window_cut = history_path.stat().st_size > HISTORY_TAIL_BYTES
+            all_commands = _parse_bash_history(lines, window_cut=window_cut)
 
         context["total_count"] = len(all_commands)
 
@@ -1406,6 +1451,8 @@ def format_shell_history(context: dict[str, Any]) -> str:
     display_commands = commands[-10:]  # Show at most 10
 
     for i, cmd in enumerate(display_commands, 1):
+        # A multi-line command stays on its numbered line
+        cmd = cmd.replace("\r", "").replace("\n", "\\n")
         # Truncate very long commands
         if len(cmd) > 80:
             cmd = cmd[:77] + "..."

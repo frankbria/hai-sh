@@ -525,7 +525,7 @@ def test_bash_timestamp_lines_are_not_commands(monkeypatch, tmp_path):
     monkeypatch.setenv("SHELL", "/bin/bash")
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".bash_history").write_text(
-        "#1700000000\nls -la\n#1700000005\ngit status\n# a real comment\n"
+        "#1700000000\nls -la\n#1700000005\ngit status\n#1700000009\n# a real comment\n"
     )
 
     context = get_shell_history(length=10)
@@ -804,3 +804,63 @@ def test_tail_read_stops_at_the_window(tmp_path):
     path.write_text("a\n" * 100)
     # Only the window (plus the 2 bytes of look-behind) is read, whatever the size.
     assert _read_history_tail(path, max_bytes=10) == "a\n" * 5
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "arg",
+    [
+        '"--user=alice:' + "open" + 'sesame42"',
+        "'-ualice:" + "open" + "sesame42'",
+        "--user='alice':" + "open" + "sesame42",
+        "-u \"alice:" + "open" + "sesame42\"",
+    ],
+)
+def test_user_flag_in_any_shell_quoting_is_sensitive(arg):
+    assert _is_sensitive_command("curl " + arg + " https://example.com")
+
+
+@pytest.mark.unit
+def test_unbalanced_quotes_still_get_checked():
+    assert _is_sensitive_command("curl -u alice:" + "open" + "sesame42 'https://example.com")
+
+
+@pytest.mark.unit
+def test_bash_lithist_multiline_entry_is_grouped_by_timestamp(monkeypatch, tmp_path):
+    """With lithist, one timestamped entry spans every line up to the next '#<epoch>'."""
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_history").write_text(
+        "old untimed command\n"
+        "#1700000000\nexport PASSWORD=$(cat <<EOF\nopensesame42\nEOF\n)\n"
+        "#1700000001\ngit status\n"
+    )
+
+    context = get_shell_history(length=10)
+
+    assert context["commands"] == ["old untimed command", "git status"]
+    assert context["filtered_count"] == 1
+
+
+@pytest.mark.unit
+def test_bash_window_cut_inside_a_timestamped_entry_drops_it(monkeypatch, tmp_path):
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    content = (
+        "#1700000000\necho old\n"
+        "#1700000001\nexport PASSWORD=$(cat <<EOF\nopensesame42\nEOF\n)\n"
+        "#1700000002\ngit status\n"
+    )
+    (tmp_path / ".bash_history").write_text(content)
+    monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", len(content) - content.index("opensesame42"))
+
+    assert get_shell_history(length=10)["commands"] == ["git status"]
+
+
+@pytest.mark.unit
+def test_multiline_command_is_shown_on_one_line():
+    formatted = format_shell_history({"commands": ["for f in *; do\n  echo $f\ndone"], "shell_type": "zsh"})
+    assert "  1. for f in *; do\\n  echo $f\\ndone" in formatted
+    assert len(formatted.splitlines()) == 2
