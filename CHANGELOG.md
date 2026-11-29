@@ -112,6 +112,12 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
+  appended their own context lines after hai's system prompt, which already
+  holds the context, so the model saw the directory twice and a bogus
+  "Git branch: unknown". A system prompt is now used as is. A memory store
+  that fails to read is skipped instead of failing the whole request.
+
 - **Shell history context** (#39): bash `HISTTIMEFORMAT` timestamp lines
   (`#1700000000`) are no longer sent as commands; a multi-line zsh command is
   one entry; `$HISTFILE` is used when the shell exports it; only the last
