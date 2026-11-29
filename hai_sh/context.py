@@ -11,6 +11,7 @@ environment to provide to the LLM, including:
 
 import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any, Optional
@@ -1023,6 +1024,14 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
         >>> _get_history_file_path('bash')
         PosixPath('/home/user/.bash_history')
     """
+    # A shell that exports HISTFILE keeps its history there. Most shells don't
+    # export it, so fall back to the default location when it's unset or gone.
+    histfile = os.environ.get("HISTFILE", "")
+    if histfile and shell_type in ("bash", "zsh"):
+        histfile_path = Path(histfile).expanduser()
+        if histfile_path.is_file():
+            return histfile_path
+
     home = os.environ.get("HOME", "")
     if not home:
         return None
@@ -1041,6 +1050,60 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
         return history_file
 
     return None
+
+
+_MAYBE_USER_FLAG = re.compile(r"-[A-Za-z]*u")
+
+# curl's short flags that take a value; one ends a flag cluster.
+_VALUE_FLAGS = frozenset("ACDEHKPQTUXYbcdemortwxyz")
+
+
+def _has_inline_basic_auth(command: str) -> bool:
+    """
+    True if the command passes user:password to -u/--user (curl, wget).
+
+    The command is split into words the way the shell would, so any quoting
+    works: -u 'Alice Smith':pw, "--user=alice:pw", '-ualice:pw'. A short-flag
+    cluster ending in u (-su) takes the next word, as curl does.
+    """
+    # The shell drops a backslash-newline (line continuation) before parsing.
+    command = command.replace("\\\n", "")
+    # Splitting is slow (pure Python); most commands can't hold the flag.
+    if not _MAYBE_USER_FLAG.search(re.sub(r"""['"\\]""", "", command)):
+        return False
+    try:
+        words = shlex.split(command)
+    except ValueError:  # unbalanced quotes
+        words = [w.strip("'\"") for w in command.split()]
+    # curl and wget take user:password; for others (docker, podman, sudo)
+    # a numeric -u 1000:1000 is a uid:gid.
+    http_client = bool(re.search(r"(?<![\w-])(?:curl|wget)(?![\w-])", command))
+    for i, word in enumerate(words):
+        value = ""
+        if word == "--user":
+            value = words[i + 1] if i + 1 < len(words) else ""
+        elif word.startswith("--user="):
+            value = word[len("--user="):]
+        elif re.fullmatch(r"-[A-Za-z].*", word, re.DOTALL):
+            # A short-flag cluster, read like curl does: flags without a
+            # value (-s, -v, -k) may come first; a flag that takes a value
+            # (-o out, -H hdr) takes the rest of the word.
+            for j, flag in enumerate(word[1:], 1):
+                if flag == "u":
+                    rest = word[j + 1:]
+                    value = rest or (words[i + 1] if i + 1 < len(words) else "")
+                    break
+                if flag in _VALUE_FLAGS or not flag.isalpha():
+                    break
+        # A numeric uid:gid (docker run -u 1000:1000) isn't a password.
+        if ":" in value and (http_client or not re.fullmatch(r"\d+:\d+", value)):
+            return True
+    return False
+
+
+# Longer history entries are left out of the prompt: the formatter would cut
+# them to 80 characters anyway, and checking them for secrets costs time.
+HISTORY_MAX_COMMAND_LENGTH = 1000
 
 
 def _is_sensitive_command(command: str) -> bool:
@@ -1093,24 +1156,140 @@ def _is_sensitive_command(command: str) -> bool:
     if re.search(r'-p\S+', command) and "mysql" in command.lower():
         return True
 
-    return False
+    # curl/wget style basic auth with the password inline: -u user:pass
+    if _has_inline_basic_auth(command):
+        return True
+
+    # Anything the output redactor would hide (API keys, GitHub tokens,
+    # user:pass@ URLs, JWTs, ...) must not reach the LLM through history either.
+    from hai_sh.redaction import redact_sensitive_output
+
+    return redact_sensitive_output(command) != command
 
 
-def _parse_bash_history(lines: list[str]) -> list[str]:
+_BASH_TIMESTAMP = re.compile(r"#\d+$")
+
+# Only this much of the end of a history file is read. The newest commands are
+# at the end, and 64 KiB holds over a thousand typical ones, far more than the
+# 100 that history_length allows, so any history is collected in a few ms.
+HISTORY_TAIL_BYTES = 64 * 1024
+
+
+def _read_history_tail(
+    path: Path,
+    max_bytes: Optional[int] = None,
+    continuation: Optional[bytes] = None,
+) -> str:
+    """The text of _read_history_window()."""
+    return _read_history_window(path, max_bytes, continuation)[0]
+
+
+def _read_history_window(
+    path: Path,
+    max_bytes: Optional[int] = None,
+    continuation: Optional[bytes] = None,
+) -> tuple[str, bool]:
     """
-    Parse bash history format (simple line-based).
+    Read the last max_bytes of a history file, starting at a whole entry.
+
+    A line cut by the window is dropped. If `continuation` is given (zsh ends
+    every line but the last of a multi-line entry with a backslash), the rest
+    of an entry that began before the window is dropped too, so a fragment
+    such as the value of a multi-line PASSWORD= never looks like a command.
+
+    Returns:
+        tuple: (text, cut), where cut is True if the file was larger than
+            the window when it was read
+    """
+    if max_bytes is None:
+        max_bytes = HISTORY_TAIL_BYTES
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        start = max(0, size - max_bytes)
+        # Also read the two bytes before the window, to tell whether it starts
+        # a line and whether the line before it continues into it.
+        lead = min(2, start)
+        f.seek(start - lead)
+        # Read just the window: a history file growing meanwhile adds nothing.
+        data = f.read(lead + (size - start))
+    before, data = data[:lead], data[lead:]
+
+    if start > 0:
+        if before.endswith(b"\n"):
+            in_entry = continuation is not None and before.endswith(continuation + b"\n")
+        else:
+            newline = data.find(b"\n")
+            if newline == -1:
+                return "", True
+            # The cut line's end may sit just before the window (when the
+            # window starts on its newline), so look at both parts together.
+            cut_line = before + data[:newline]
+            in_entry = continuation is not None and cut_line.endswith(continuation)
+            data = data[newline + 1:]
+        if in_entry:
+            lines = data.split(b"\n")
+            i = 0
+            while i < len(lines) and lines[i].endswith(continuation):
+                i += 1
+            data = b"\n".join(lines[i + 1:])
+    return data.decode("utf-8", errors="replace"), start > 0
+
+
+def _starts_with_bash_timestamp(path: Path) -> bool:
+    """True if the history file's first line is a bash '#<epoch>' marker."""
+    try:
+        with open(path, "rb") as f:
+            first = f.readline(32).decode("ascii", errors="replace").rstrip("\r\n")
+    except OSError:
+        return False
+    return bool(_BASH_TIMESTAMP.match(first))
+
+
+def _parse_bash_history(lines: list[str], window_cut: bool = False) -> list[str]:
+    """
+    Parse bash history.
+
+    Without timestamps, each line is a command. With HISTTIMEFORMAT set, bash
+    writes "#<epoch>" before each entry, and an entry runs until the next
+    marker: with lithist, a multi-line command keeps its newlines, so its
+    lines belong together.
 
     Args:
         lines: Lines from .bash_history file
+        window_cut: True if only the end of the file was read; lines before
+            the first timestamp are then the rest of a cut entry and dropped
 
     Returns:
         list: Parsed commands
     """
-    commands = []
+    # bash writes the marker at the start of its own line; an indented "#123"
+    # is part of a command (say, a heredoc), not a marker.
+    if not any(_BASH_TIMESTAMP.match(line.rstrip("\r")) for line in lines):
+        return [line.strip() for line in lines if line.strip()]
+
+    commands: list[str] = []
+    entry: Optional[list[str]] = None
+
+    def flush() -> None:
+        if entry is not None:
+            text = "\n".join(entry).strip()
+            if text:
+                commands.append(text)
+
     for line in lines:
-        line = line.strip()
-        if line:
-            commands.append(line)
+        stripped = line.strip()
+        if _BASH_TIMESTAMP.match(line.rstrip("\r")):
+            flush()
+            entry = []
+        elif entry is None:
+            # Before the first timestamp: older, untimed commands, unless the
+            # window cut into an entry.
+            if stripped and not window_cut:
+                commands.append(stripped)
+        else:
+            entry.append(line.rstrip("\r"))
+    flush()
     return commands
 
 
@@ -1126,8 +1305,24 @@ def _parse_zsh_history(lines: list[str]) -> list[str]:
     Returns:
         list: Parsed commands
     """
+    # zsh writes each line but the last of a multi-line command with a
+    # trailing backslash; join those back into one entry first.
+    joined: list[str] = []
+    pending: Optional[str] = None
+    for raw in lines:
+        raw = raw.rstrip("\r")
+        if pending is not None:
+            raw = pending + "\n" + raw
+            pending = None
+        if raw.endswith("\\"):
+            pending = raw[:-1]
+            continue
+        joined.append(raw)
+    if pending is not None:
+        joined.append(pending)
+
     commands = []
-    for line in lines:
+    for line in joined:
         line = line.strip()
         if not line:
             continue
@@ -1189,8 +1384,10 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
         dict: Dictionary containing shell history with keys:
             - commands: List of recent commands (filtered for sensitive data)
             - shell_type: Type of shell ('bash', 'zsh', 'fish', 'unknown')
-            - total_count: Total number of commands in history
-            - filtered_count: Number of commands filtered out for sensitivity
+            - total_count: Number of commands read from the end of the history
+              file (only its last HISTORY_TAIL_BYTES are read)
+            - filtered_count: Number of the newest commands left out as
+              sensitive or longer than HISTORY_MAX_COMMAND_LENGTH
             - error: Error message if collection failed
 
     Example:
@@ -1222,8 +1419,9 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
 
         # Read history file
         try:
-            with open(history_path, "r", encoding="utf-8", errors="replace") as f:
-                content = f.read()
+            content, window_cut = _read_history_window(
+                history_path, continuation=b"\\" if shell_type == "zsh" else None
+            )
         except PermissionError:
             context["error"] = "Permission denied reading history file"
             return context
@@ -1240,24 +1438,33 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
         else:
             # Default to bash parsing
             lines = content.split("\n")
-            all_commands = _parse_bash_history(lines)
+            if (
+                window_cut
+                and not any(_BASH_TIMESTAMP.match(line.rstrip("\r")) for line in lines)
+                and _starts_with_bash_timestamp(history_path)
+            ):
+                # A timestamped history whose window holds no marker is inside
+                # one entry longer than the window: nothing usable in it.
+                all_commands = []
+            else:
+                all_commands = _parse_bash_history(lines, window_cut=window_cut)
 
         context["total_count"] = len(all_commands)
 
-        # Filter sensitive commands and get last N
-        filtered_commands = []
+        # Walk back from the newest command until `length` are kept. Older
+        # ones never reach the prompt, so they aren't checked at all.
+        kept: list[str] = []
         filtered_count = 0
-
-        for command in all_commands:
-            if _is_sensitive_command(command):
+        for command in reversed(all_commands):
+            if len(kept) >= length:
+                break
+            if len(command) > HISTORY_MAX_COMMAND_LENGTH or _is_sensitive_command(command):
                 filtered_count += 1
             else:
-                filtered_commands.append(command)
+                kept.append(command)
 
         context["filtered_count"] = filtered_count
-
-        # Get last N commands (most recent)
-        context["commands"] = filtered_commands[-length:] if length > 0 else []
+        context["commands"] = kept[::-1]
 
     except Exception as e:
         context["error"] = f"Unexpected error: {e}"
@@ -1303,6 +1510,8 @@ def format_shell_history(context: dict[str, Any]) -> str:
     display_commands = commands[-10:]  # Show at most 10
 
     for i, cmd in enumerate(display_commands, 1):
+        # A multi-line command stays on its numbered line
+        cmd = cmd.replace("\r", "").replace("\n", "\\n")
         # Truncate very long commands
         if len(cmd) > 80:
             cmd = cmd[:77] + "..."

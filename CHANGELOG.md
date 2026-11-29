@@ -75,6 +75,19 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **Shell history context** (#39): bash `HISTTIMEFORMAT` timestamp lines
+  (`#1700000000`) are no longer sent as commands; a multi-line zsh command is
+  one entry; `$HISTFILE` is used when the shell exports it; only the last
+  64 KiB of the history file is read, so a 200,000-line history takes a few
+  milliseconds instead of ~450 ms; and a command holding anything the output
+  redactor hides (API keys, GitHub tokens, `user:pass@` URLs) or `-u user:pass`
+  (quoted or not) is filtered out before it can reach the model. When the
+  64 KiB window starts inside a multi-line zsh entry, the rest of that entry
+  is dropped rather than sent as a command.
+- Output redaction took ~11 s on 32 KB of uppercase text (a regex rescanned
+  the run from every position). The variable-name part is now bounded to 64
+  characters, which gives the same output in linear time.
+
 - The Ctrl+X Ctrl+H binding failed on every query when gum isn't installed:
   hai's "hai is thinking..." line was captured along with the JSON, so the
   shell couldn't parse the reply. `--suggest-only` now writes only the JSON.

@@ -3,7 +3,6 @@ Pytest configuration and shared fixtures for hai-sh tests.
 """
 
 import os
-import tempfile
 from pathlib import Path
 from typing import Generator
 
@@ -408,3 +407,9 @@ skip_if_no_ollama = pytest.mark.skipif(
     not is_ollama_available() or not is_ollama_model_available(OLLAMA_TEST_MODEL),
     reason=f"Ollama not running on localhost:11434 or model '{OLLAMA_TEST_MODEL}' not available",
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_histfile(monkeypatch):
+    """A HISTFILE exported by the developer's shell must not leak into tests."""
+    monkeypatch.delenv("HISTFILE", raising=False)
