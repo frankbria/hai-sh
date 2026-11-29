@@ -158,6 +158,12 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **Session memory is kept for follow-ups** (found by #54's integration
+  tests): a follow-up like "now only the biggest one" reads as a file
+  request, and #47's relevance filter dropped this terminal's recent
+  requests for it. Session memory is now always kept, like the current
+  directory.
+
 - Two hai processes changing the config at once (two `hai-model use`, or
   `hai-model` while the setup wizard runs) could refuse each other or lose
   a backup (#95). Config changes now take an exclusive lock, one at a time.

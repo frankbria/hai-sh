@@ -11,6 +11,7 @@ This module provides a three-tier memory system for maintaining context:
 import fcntl
 import json
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -43,20 +44,43 @@ def _stored_text(text: Optional[str], limit: int) -> str:
 
 
 def _stored_command(command: Optional[str]) -> str:
-    """A command as session memory keeps it: redacted, and not at all if it
-    passes user:password to -u/--user, which the redactor doesn't know."""
-    from hai_sh.context import _has_inline_basic_auth
+    """A command as session memory keeps it: redacted, and not at all if the
+    shell-history filter would reject it (-u user:pass, mysql -p..., --password,
+    keywords), since session memory reaches every prompt."""
+    from hai_sh.context import _is_sensitive_command
 
-    if command and _has_inline_basic_auth(command[:MAX_REDACTED_RESULT_CHARS]):
+    text = command[:MAX_REDACTED_RESULT_CHARS] if command else ""
+    if text and (_is_sensitive_command(text) or _SECRET_ASSIGNMENT.search(text)):
         return "(command with credentials not stored)"
     return _stored_text(command[:MAX_REDACTED_RESULT_CHARS] if command else "", MAX_STORED_COMMAND_CHARS)
 
 
-def _stored_query(query: Optional[str]) -> str:
-    """A request as session memory keeps it; not at all if it holds -u user:pass."""
-    from hai_sh.context import _has_inline_basic_auth
+# NAME=value where the name says it's a secret. Name parts are bounded so a
+# long word without '=' isn't rescanned from every position.
+_SECRET_ASSIGNMENT = re.compile(
+    r"\b\w{0,40}?(?:PWD|PASS|PASSWORD|TOKEN|SECRET|KEY|AUTH|CRED)\w{0,40}=\S", re.IGNORECASE
+)
 
-    if query and _has_inline_basic_auth(query[:MAX_REDACTED_RESULT_CHARS]):
+
+def _request_holds_password(query: str) -> bool:
+    """A request quoting a command with a password option. Unlike commands,
+    keywords alone don't count: "how do I change my password" is fine."""
+    from hai_sh.context import _has_inline_basic_auth, _has_password_option
+
+    # A command quoted inside the request is one shell word; check it with the
+    # quotes removed too
+    for text in (query, re.sub(r"""['"`]""", " ", query)):
+        if _has_inline_basic_auth(text) or _has_password_option(text):
+            return True
+    # NAME=value where the name says it's a secret (MYSQL_PWD=, API_TOKEN=)
+    if _SECRET_ASSIGNMENT.search(query):
+        return True
+    return bool(re.search(r"-p\S+", query) and "mysql" in query.lower())
+
+
+def _stored_query(query: Optional[str]) -> str:
+    """A request as session memory keeps it; not at all if it holds a password."""
+    if query and _request_holds_password(query[:MAX_REDACTED_RESULT_CHARS]):
         return "(request with credentials not stored)"
     return _stored_text(query[:MAX_REDACTED_RESULT_CHARS] if query else "", MAX_STORED_QUERY_CHARS)
 
@@ -351,8 +375,10 @@ class SessionMemory:
 
         # Show last few interactions
         for interaction in self.interactions[-5:]:
-            query = interaction.get("query", "")
-            command = interaction.get("command", "")
+            # Checked again here: entries saved before a filter existed, or by
+            # an older hai, mustn't reach the prompt either
+            query = _stored_query(interaction.get("query", ""))
+            command = _stored_command(interaction.get("command", ""))
             if len(query) > 80:
                 query = query[:77] + "..."
             # Truncate long commands

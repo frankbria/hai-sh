@@ -1108,6 +1108,9 @@ _INTENT_FOR_PART = {
     "memory_prefs": "shell_history",
 }
 
+# Kept whatever the request says
+_ALWAYS_KEPT = frozenset({"cwd", "memory_session"})
+
 # Saved memory that an unsure request gets only when it shares words with it
 _ONLY_WHEN_RELEVANT = frozenset({"memory_dir", "memory_prefs"})
 
@@ -1225,7 +1228,9 @@ def select_relevant_parts(
 
     selected = {}
     for key, content in context_parts.items():
-        if key == "cwd" or _INTENT_FOR_PART.get(key, key) in needs:
+        # The current directory, and this terminal's last few requests: a
+        # follow-up ("now only the biggest one") rarely says it is one
+        if key in _ALWAYS_KEPT or _INTENT_FOR_PART.get(key, key) in needs:
             selected[key] = content
         elif _calculate_relevance(content, query) >= threshold:
             selected[key] = content

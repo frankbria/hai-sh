@@ -1017,3 +1017,76 @@ def test_non_ascii_is_written_as_utf8_not_escapes(tmp_path, monkeypatch):
     (path,) = (tmp_path / ".hai" / "sessions").iterdir()
     assert path.stat().st_size < 1_000_000
     assert "\\ud83d" not in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mysql -u root -p" + "Open" + "Sesame42 -e 'SELECT 1'",
+        "docker login -u me -p " + "open" + "sesame42 r.io",
+        "redis-cli -a " + "open" + "sesame42 ping",
+    ],
+)
+def test_commands_the_history_filter_rejects_are_not_stored(command):
+    memory = SessionMemory()
+    memory.add_interaction("explain this", command, "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_a_question_about_passwords_is_still_remembered():
+    memory = SessionMemory()
+    memory.add_interaction("how do I change my password", "passwd", "", True)
+    assert memory.interactions[0]["query"] == "how do I change my password"
+
+
+@pytest.mark.unit
+def test_a_request_holding_a_password_option_is_not_stored():
+    memory = SessionMemory()
+    memory.add_interaction("why does mysql -u root -p" + "Open" + "Sesame42 fail", "", "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_entries_saved_before_the_filter_are_hidden_when_shown():
+    memory = SessionMemory()
+    memory.interactions = [{
+        "query": "log in", "command": "docker login -u me -p " + "open" + "sesame42 r.io",
+        "result": "", "success": True, "timestamp": time.time(),
+    }]
+    assert "esame42" not in memory.format_for_context()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_a_command_quoted_inside_a_request_is_checked(quote):
+    memory = SessionMemory()
+    memory.add_interaction(
+        f"why does {quote}docker login -u me -p " + "open" + f"sesame42 r.io{quote} fail", "", "", True
+    )
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("assignment", ["MYSQL_PWD=Open" + "Sesame42", "API_TOKEN=open" + "sesame42",
+                                        "db_password=open" + "sesame42", "REDISCLI_AUTH=open" + "sesame42"])
+def test_secret_assignments_in_a_request_are_not_stored(assignment):
+    memory = SessionMemory()
+    memory.add_interaction(f"why does {assignment} mysql fail", "", "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_auth_variable_in_a_command_is_not_stored():
+    memory = SessionMemory()
+    memory.add_interaction("ping redis", "REDISCLI_AUTH=open" + "sesame42 redis-cli ping", "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+def test_secret_assignment_check_is_linear():
+    memory = SessionMemory()
+    start = time.perf_counter()
+    memory.add_interaction("token" * 20_000, "", "", True)
+    assert time.perf_counter() - start < 0.5
