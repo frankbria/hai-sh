@@ -797,10 +797,17 @@ def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[di
         elif query_lower in name_lower:
             score = 100
         else:
+            is_file = file_info.get('type') != 'dir'
             for word in words:
-                if word in name_lower:
+                extensions = _QUERY_EXTENSIONS.get(word)
+                if extensions:
+                    # A language word means a file type: "python" is .py,
+                    # not a python/ directory or what's in it.
+                    if is_file and name_lower.endswith(extensions):
+                        score += 10
+                elif word in name_lower:
                     score += 10
-                elif name_lower.endswith(_QUERY_EXTENSIONS.get(word, ("." + word,))):
+                elif is_file and name_lower.endswith("." + word):
                     score += 10
 
         if score > 0:
@@ -808,6 +815,11 @@ def _rank_files_by_relevance(files: list[dict[str, Any]], query: str) -> list[di
 
     if not scored_files:
         return list(files)
+
+    # When the whole query names files, files sharing just one word with it
+    # (secrets.json for "config.json") aren't what was asked for.
+    if any(score >= 100 for score, _ in scored_files):
+        scored_files = [(score, f) for score, f in scored_files if score >= 100]
 
     # Sort by score descending; Python's sort is stable, so ties keep the
     # listing order (top level first, directories first, then by name).

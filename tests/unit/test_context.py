@@ -1561,3 +1561,18 @@ def test_scan_reads_no_more_than_the_limit(tmp_path, monkeypatch):
     # Exactly the limit, all read: nothing was left unread.
     assert context["total_count"] == 5
     assert context["scan_limited"] is False
+
+
+@pytest.mark.unit
+def test_language_word_matches_only_the_extension():
+    files = [{'name': n, 'type': t} for n, t in
+             [("python", "dir"), ("python/notes.txt", "file"), ("src/main.py", "file")]]
+    result = _filter_files_by_relevance(files, "show me the python files", 20)
+    assert [f['name'] for f in result] == ["src/main.py"]
+
+
+@pytest.mark.unit
+def test_whole_query_match_excludes_files_sharing_only_one_word():
+    files = [{'name': n, 'type': 'file'} for n in ["config.json", "secrets.json"]]
+    result = _filter_files_by_relevance(files, "config.json", 20)
+    assert [f['name'] for f in result] == ["config.json"]
