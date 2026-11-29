@@ -890,8 +890,20 @@ def _provider_chain(config: dict[str, Any]) -> list[str]:
 
 
 def _provider_settings(config: dict[str, Any], name: str) -> dict[str, Any]:
-    settings = (config.get("providers") or {}).get(name) or {}
+    """A provider's settings, or {} if the config has none or they're malformed.
+
+    Budgeting runs before the provider validates its config, so a bad value
+    here must not raise; the provider reports it, and the fallback chain
+    moves on, as before.
+    """
+    providers = config.get("providers")
+    settings = providers.get(name) if isinstance(providers, dict) else None
     return settings if isinstance(settings, dict) else {}
+
+
+def _ollama_options(config: dict[str, Any]) -> dict[str, Any]:
+    options = _provider_settings(config, "ollama").get("options")
+    return options if isinstance(options, dict) else {}
 
 
 def _positive_int(value: Any) -> Optional[int]:
@@ -912,7 +924,7 @@ def get_context_window(config: dict[str, Any]) -> int:
         settings = _provider_settings(config, name)
         window = None
         if name == "ollama":
-            window = _positive_int((settings.get("options") or {}).get("num_ctx"))
+            window = _positive_int(_ollama_options(config).get("num_ctx"))
         elif name == "local":
             window = _positive_int(settings.get("context_size"))
         windows.append(window or DEFAULT_CONTEXT_WINDOWS.get(name, 4096))
@@ -928,7 +940,7 @@ def get_reply_reserve(config: dict[str, Any]) -> int:
     for name in _provider_chain(config):
         settings = _provider_settings(config, name)
         if name == "ollama":
-            reserve = _positive_int((settings.get("options") or {}).get("num_predict"))
+            reserve = _positive_int(_ollama_options(config).get("num_predict"))
         else:
             reserve = _positive_int(settings.get("max_tokens"))
         reserves.append(reserve or DEFAULT_REPLY_TOKENS.get(name, 1024))
@@ -1069,9 +1081,10 @@ def _budget_context(
     """
     Budget context parts to fit within token limit.
 
-    Higher-priority sources (CONTEXT_PRIORITY) get the budget first. The
-    first one that doesn't fit is cut at a line boundary; the rest are left
-    out.
+    Higher-priority sources (CONTEXT_PRIORITY) get the budget first. A source
+    that doesn't fit is cut at a line boundary when more than 20 tokens are
+    left, which uses up the budget; otherwise it's left out, and a smaller
+    lower-priority source may still use what's left.
 
     Args:
         context_parts: Dictionary of context key -> content

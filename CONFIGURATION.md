@@ -835,8 +835,9 @@ context = window - reply - instructions - request - margin   (at most max_contex
 
 Tokens are estimated at 3 characters each, rounded up, which errs on the side
 of a shorter prompt. Context sources are kept in priority order (directory,
-git, history, environment, files, memory); the first that doesn't fit is cut
-at a line, and the rest are left out. `hai --debug` shows the budget and what
+git, history, environment, files, memory). One that doesn't fit is cut at a
+line if more than 20 tokens are left, and left out otherwise; a smaller one
+after it can still use what's left. `hai --debug` shows the budget and what
 was cut. If even hai's instructions and your request don't fit (a very small
 `num_ctx`), hai prints a warning.
 

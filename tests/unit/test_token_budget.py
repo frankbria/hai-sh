@@ -175,3 +175,28 @@ def test_trimmed_context_is_reported_only_in_debug():
 @pytest.mark.unit
 def test_no_warnings_for_an_empty_report():
     assert budget_warnings({}, debug=True) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("options", [["seed"], "num_ctx=8192", 42])
+def test_invalid_ollama_options_fall_back_to_defaults(options):
+    config = {"provider_priority": ["ollama", "openai"], "providers": {"ollama": {"options": options}}}
+    assert get_context_window(config) == 4096
+    assert get_reply_reserve(config) == 1024
+    compute_context_budget(config, "q")  # must not raise
+
+
+@pytest.mark.unit
+def test_invalid_provider_settings_fall_back_to_defaults():
+    config = {"provider": "ollama", "providers": ["not", "a", "mapping"]}
+    assert get_context_window(config) == 4096
+    assert compute_context_budget(config, "q")["window"] == 4096
+
+
+@pytest.mark.unit
+def test_a_smaller_part_after_one_that_did_not_fit_may_use_the_rest():
+    parts = {"cwd": "c" * 30, "git": "g" * 60, "env": "e" * 9}
+    report = {}
+    budgeted = _budget_context(parts, 18, report=report)
+    assert set(budgeted) == {"cwd", "env"}
+    assert report["dropped"] == ["git"]
