@@ -1049,6 +1049,16 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
     return None
 
 
+# -u/--user followed by one shell word: quoted parts, escapes and plain text.
+_USER_FLAG_ARGUMENT = re.compile(
+    r"""(?:^|\s)(?:-u|--user)(?:=|\s*)((?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])+)"""
+)
+
+# Longer history entries are left out of the prompt: the formatter would cut
+# them to 80 characters anyway, and checking them for secrets costs time.
+HISTORY_MAX_COMMAND_LENGTH = 1000
+
+
 def _is_sensitive_command(command: str) -> bool:
     """
     Check if a command appears to contain sensitive information.
@@ -1099,12 +1109,12 @@ def _is_sensitive_command(command: str) -> bool:
     if re.search(r'-p\S+', command) and "mysql" in command.lower():
         return True
 
-    # curl/wget style basic auth with the password inline: -u user:pass
-    if re.search(
-        r"""(?:^|\s)(?:-u|--user)(?:=|\s*)(?:'[^']*:[^']*'|"[^"]*:[^"]*"|[^\s:'"]+:\S+)""",
-        command,
-    ):
-        return True
+    # curl/wget style basic auth with the password inline: -u user:pass.
+    # The argument is one shell word, which may join quoted and unquoted
+    # parts ('Alice Smith':pw), so take the whole word and look for a colon.
+    for match in _USER_FLAG_ARGUMENT.finditer(command):
+        if ":" in match.group(1):
+            return True
 
     # Anything the output redactor would hide (API keys, GitHub tokens,
     # user:pass@ URLs, JWTs, ...) must not reach the LLM through history either.
@@ -1154,7 +1164,10 @@ def _read_history_tail(
             newline = data.find(b"\n")
             if newline == -1:
                 return ""
-            in_entry = continuation is not None and data[:newline].endswith(continuation)
+            # The cut line's end may sit just before the window (when the
+            # window starts on its newline), so look at both parts together.
+            cut_line = before + data[:newline]
+            in_entry = continuation is not None and cut_line.endswith(continuation)
             data = data[newline + 1:]
         if in_entry:
             lines = data.split(b"\n")
@@ -1277,7 +1290,8 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
             - shell_type: Type of shell ('bash', 'zsh', 'fish', 'unknown')
             - total_count: Number of commands read from the end of the history
               file (only its last HISTORY_TAIL_BYTES are read)
-            - filtered_count: Number of commands filtered out for sensitivity
+            - filtered_count: Number of the newest commands left out as
+              sensitive or longer than HISTORY_MAX_COMMAND_LENGTH
             - error: Error message if collection failed
 
     Example:
@@ -1332,20 +1346,20 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
 
         context["total_count"] = len(all_commands)
 
-        # Filter sensitive commands and get last N
-        filtered_commands = []
+        # Walk back from the newest command until `length` are kept. Older
+        # ones never reach the prompt, so they aren't checked at all.
+        kept: list[str] = []
         filtered_count = 0
-
-        for command in all_commands:
-            if _is_sensitive_command(command):
+        for command in reversed(all_commands):
+            if len(kept) >= length:
+                break
+            if len(command) > HISTORY_MAX_COMMAND_LENGTH or _is_sensitive_command(command):
                 filtered_count += 1
             else:
-                filtered_commands.append(command)
+                kept.append(command)
 
         context["filtered_count"] = filtered_count
-
-        # Get last N commands (most recent)
-        context["commands"] = filtered_commands[-length:] if length > 0 else []
+        context["commands"] = kept[::-1]
 
     except Exception as e:
         context["error"] = f"Unexpected error: {e}"

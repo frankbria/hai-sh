@@ -649,7 +649,7 @@ def test_tail_cut_inside_a_zsh_multiline_entry_drops_the_whole_entry(monkeypatch
     monkeypatch.setenv("SHELL", "/usr/bin/zsh")
     monkeypatch.setenv("HOME", str(tmp_path))
     head = ": 1700000000:0;echo old\n" * 50
-    entry = ": 1700000001:0;export PASSWORD=$(cat <<EOF\\\nsecret-part-one\\\nsecret-part-two\\\nEOF\\\n)\n"
+    entry = ": 1700000001:0;export PASSWORD=$(cat <<EOF\\\nopensesame-one\\\nopensesame-two\\\nEOF\\\n)\n"
     tail = ": 1700000002:0;git status\n"
     content = head + entry + tail
     (tmp_path / ".zsh_history").write_text(content)
@@ -670,11 +670,11 @@ def test_tail_cut_at_a_continuation_line_start_drops_the_rest_of_the_entry(monke
     monkeypatch.setenv("HOME", str(tmp_path))
     content = (
         ": 1700000000:0;echo old\n"
-        ": 1700000001:0;export PASSWORD=\\\nsecret-value\n"
+        ": 1700000001:0;export PASSWORD=\\\nopensesame42\n"
         ": 1700000002:0;git status\n"
     )
     (tmp_path / ".zsh_history").write_text(content)
-    cut = len(content) - content.index("secret-value")
+    cut = len(content) - content.index("opensesame42")
     monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", cut)
 
     assert get_shell_history(length=10)["commands"] == ["git status"]
@@ -691,3 +691,89 @@ def test_tail_cut_exactly_at_a_line_start_keeps_that_line(monkeypatch, tmp_path)
     monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", len("second\nthird\n"))
 
     assert get_shell_history(length=10)["commands"] == ["second", "third"]
+
+
+@pytest.mark.unit
+def test_tail_window_starting_on_the_newline_after_a_backslash(monkeypatch, tmp_path):
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/usr/bin/zsh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    content = (
+        ": 1700000000:0;echo old\n"
+        ": 1700000001:0;export PASSWORD=\\\nopensesame42\n"
+        ": 1700000002:0;git status\n"
+    )
+    (tmp_path / ".zsh_history").write_text(content)
+    # The window starts exactly on the newline that follows the backslash.
+    cut = len(content) - content.index("\nopensesame42")
+    monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", cut)
+
+    assert get_shell_history(length=10)["commands"] == ["git status"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "user",
+    [
+        "'Alice Smith':" + "open" + "sesame42",
+        '"Alice Smith":' + "open" + "sesame42",
+        "alice:'open sesame 42'",
+        "alice\\:x:" + "open" + "sesame42",
+    ],
+)
+def test_basic_auth_built_from_adjacent_quoted_parts_is_sensitive(user):
+    assert _is_sensitive_command(" ".join(["curl", "-u", user, "https://example.com"]))
+
+
+@pytest.mark.unit
+def test_user_flag_without_a_password_is_not_sensitive():
+    assert not _is_sensitive_command("curl -u 'Alice Smith' https://example.com")
+    assert not _is_sensitive_command("git push -u origin main")
+
+
+@pytest.mark.unit
+def test_very_long_commands_are_left_out(monkeypatch, tmp_path):
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_history").write_text("ls\n" + "echo " + "x" * 2000 + "\ngit status\n")
+
+    context = get_shell_history(length=10)
+
+    assert context["commands"] == ["ls", "git status"]
+    assert context["filtered_count"] == 1
+
+
+@pytest.mark.unit
+def test_only_the_newest_commands_are_checked(monkeypatch, tmp_path):
+    """Older commands never reach the prompt, so they aren't scanned."""
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_history").write_text("".join(f"cmd{i}\n" for i in range(500)))
+    checked = []
+    real_check = ctx._is_sensitive_command
+    monkeypatch.setattr(ctx, "_is_sensitive_command", lambda c: checked.append(c) or real_check(c))
+
+    context = get_shell_history(length=10)
+
+    assert context["commands"] == [f"cmd{i}" for i in range(490, 500)]
+    assert len(checked) == 10
+
+
+@pytest.mark.unit
+def test_history_of_url_prefix_blobs_is_fast(monkeypatch, tmp_path):
+    import time
+
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    blob = "echo " + "postgres://" * 90  # just under the length limit
+    (tmp_path / ".bash_history").write_text((blob + "\n") * 5000)
+
+    timings = []
+    for _ in range(3):
+        start = time.perf_counter()
+        get_shell_history(length=100)
+        timings.append((time.perf_counter() - start) * 1000)
+    assert min(timings) < 100
