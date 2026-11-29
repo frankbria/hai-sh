@@ -108,6 +108,7 @@ def terminal_session_id() -> str:
 
 
 DEFAULT_DIRECTORY_MAX_SIZE_KB = 100
+DIRECTORY_MAX_SIZE_KB_LIMIT = 10240  # the schema's maximum
 
 
 def _read_key(path: Path) -> Optional[bytes]:
@@ -478,11 +479,12 @@ class DirectoryMemory:
         project (valid signature), else None."""
         context_file = directory / ".hai" / "context.json"
         try:
-            # A link could point at another project's file
-            if context_file.is_symlink():
+            # A link could point at another project's file; a FIFO would hang
+            if context_file.is_symlink() or not context_file.is_file():
                 return None
-            # A file bigger than hai would write isn't hai's; don't parse it
-            if context_file.stat().st_size > self.max_size_bytes + 1024:
+            # A file bigger than hai would ever write isn't hai's; don't parse
+            # it (the largest allowed cap, so lowering the cap keeps history)
+            if context_file.stat().st_size > DIRECTORY_MAX_SIZE_KB_LIMIT * 1024 + 1024:
                 return None
             data = json.loads(context_file.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
@@ -509,7 +511,9 @@ class DirectoryMemory:
                 cwd=directory, capture_output=True, timeout=5,
             )
         except FileNotFoundError:
-            return False  # no git: nothing can track it
+            # No git to ask: outside a repository nothing tracks it; inside
+            # one, don't risk overwriting a file that may be tracked
+            return any((p / ".git").exists() for p in [directory, *directory.resolve().parents])
         except (OSError, subprocess.TimeoutExpired):
             return True  # can't tell: don't risk overwriting the project's file
         if result.returncode == 0:
@@ -604,7 +608,16 @@ class DirectoryMemory:
                     continue
                 negated = rule.startswith("!")
                 pattern = rule.lstrip("!").lstrip("/")
-                if "/" not in pattern.rstrip("/") and fnmatch.fnmatchcase("context.json", pattern):
+                if pattern.startswith("**/"):
+                    pattern = pattern[3:]
+                if "/" in pattern.rstrip("/"):
+                    # A rule with a path: hai doesn't evaluate it. A negation
+                    # may un-ignore the file, so assume it does; a positive
+                    # rule isn't relied on.
+                    if negated and fnmatch.fnmatchcase("context.json", pattern.rsplit("/", 1)[-1]):
+                        ignored = False
+                    continue
+                if fnmatch.fnmatchcase("context.json", pattern):
                     ignored = not negated
             if not ignored:
                 with open(gitignore, "a") as f:

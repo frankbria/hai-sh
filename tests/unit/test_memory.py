@@ -1241,7 +1241,8 @@ class TestProjectMemoryHardening:
         project = self._project(tmp_path, monkeypatch)
         (project / ".hai").mkdir()
         big = project / ".hai" / "context.json"
-        big.write_text('{"patterns": ["' + "x" * (300 * 1024) + '"]}')
+        # Larger than the biggest cap hai allows (10 MiB)
+        big.write_text('{"patterns": ["' + "x" * (11 * 1024 * 1024) + '"]}')
         read = []
         real = Path.read_text
         monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (read.append(self), real(self, *a, **k))[1])
@@ -1499,3 +1500,64 @@ class TestProjectMemoryGitSafety3:
         os.mkfifo(repo / ".hai" / ".gitignore")
         self._save()  # must return, not hang
         assert not (repo / ".hai" / "context.json").exists()
+
+
+class TestProjectMemoryGitSafety4:
+    def _repo(self, tmp_path, monkeypatch):
+        import subprocess
+
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        monkeypatch.setenv("HOME", str(home))
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        monkeypatch.chdir(repo)
+        return repo
+
+    def _save(self, config=None, command="pytest"):
+        manager = MemoryManager(config)
+        manager.load_all()
+        manager.update_memory("q", command, "", True)
+        manager.save_all()
+        return manager
+
+    @pytest.mark.unit
+    def test_negation_with_a_path_counts(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        (repo / ".hai").mkdir()
+        (repo / ".hai" / ".gitignore").write_text("*\n!**/context.json\n")
+        self._save()
+        assert (repo / ".hai" / ".gitignore").read_text().endswith("!**/context.json\ncontext.json\n")
+
+    @pytest.mark.unit
+    def test_a_fifo_context_file_is_not_read(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        (repo / ".hai").mkdir()
+        os.mkfifo(repo / ".hai" / "context.json")
+        manager = MemoryManager()
+        manager.load_all()  # must return, not hang
+        assert manager.directory.patterns == []
+
+    @pytest.mark.unit
+    def test_without_git_on_path_a_repo_is_not_written(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
+        self._save()
+        assert not (repo / ".hai" / "context.json").exists()
+
+    @pytest.mark.unit
+    def test_lowering_the_size_cap_keeps_the_newest_history(self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, monkeypatch)
+        manager = MemoryManager({"memory": {"directory_max_size_kb": 100, "directory_max_patterns": 500}})
+        manager.load_all()
+        for i in range(400):
+            manager.update_memory("q", f"echo pattern-{i:04d}-" + "x" * 60, "", True)
+        manager.save_all()
+        assert (repo / ".hai" / "context.json").stat().st_size > 10 * 1024
+
+        smaller = self._save({"memory": {"directory_max_size_kb": 10, "directory_max_patterns": 500}}, "newest")
+        patterns = smaller.directory.patterns
+        assert patterns[-1] == "newest"
+        assert len(patterns) > 50
+        assert (repo / ".hai" / "context.json").stat().st_size <= 10 * 1024
