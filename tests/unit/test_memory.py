@@ -1066,3 +1066,11 @@ def test_a_command_quoted_inside_a_request_is_checked(quote):
         f"why does {quote}docker login -u me -p " + "open" + f"sesame42 r.io{quote} fail", "", "", True
     )
     assert "esame42" not in json.dumps(memory.interactions)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("assignment", ["MYSQL_PWD=Open" + "Sesame42", "API_TOKEN=open" + "sesame42", "db_password=open" + "sesame42"])
+def test_secret_assignments_in_a_request_are_not_stored(assignment):
+    memory = SessionMemory()
+    memory.add_interaction(f"why does {assignment} mysql fail", "", "", True)
+    assert "esame42" not in json.dumps(memory.interactions)
