@@ -3,7 +3,6 @@ Pytest configuration and shared fixtures for hai-sh tests.
 """
 
 import os
-import tempfile
 from pathlib import Path
 from typing import Generator
 
@@ -419,3 +418,9 @@ def _isolated_home(tmp_path_factory, monkeypatch):
     """
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_histfile(monkeypatch):
+    """A HISTFILE exported by the developer's shell must not leak into tests."""
+    monkeypatch.delenv("HISTFILE", raising=False)
