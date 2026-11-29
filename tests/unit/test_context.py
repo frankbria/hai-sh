@@ -1492,3 +1492,41 @@ def test_collect_context_filters_the_file_listing_by_the_query(tmp_path, monkeyp
 
     assert "test_login.py" in listing
     assert "main.py" not in listing and "notes.txt" not in listing
+
+
+@pytest.mark.unit
+def test_hidden_entries_count_toward_the_scan_limit(tmp_path, monkeypatch):
+    from hai_sh import context as ctx
+
+    monkeypatch.setattr(ctx, "FILE_LISTING_SCAN_LIMIT", 50)
+    for i in range(500):
+        (tmp_path / f".dot{i}").write_text("")
+
+    context = get_file_listing_context(str(tmp_path), max_depth=0)
+
+    assert context["scan_limited"] is True
+    assert context["total_count"] == 0
+    assert "of 0+" in format_file_listing_context(context)
+
+
+@pytest.mark.unit
+def test_header_says_when_the_query_filtered_the_listing(tmp_path):
+    (tmp_path / "main.py").write_text("x")
+    (tmp_path / "notes.txt").write_text("x")
+
+    context = get_file_listing_context(str(tmp_path), query="show me the python files")
+    formatted = format_file_listing_context(context)
+
+    assert [f["name"] for f in context["files"]] == ["main.py"]
+    assert context["matched_count"] == 1
+    assert "1 of 2 items match the request" in formatted
+
+
+@pytest.mark.unit
+def test_unfiltered_header_is_unchanged(tmp_path):
+    (tmp_path / "main.py").write_text("x")
+    (tmp_path / "notes.txt").write_text("x")
+
+    formatted = format_file_listing_context(get_file_listing_context(str(tmp_path), query="list everything"))
+
+    assert f"Files in {tmp_path} (2 items):" in formatted

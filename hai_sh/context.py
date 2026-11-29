@@ -844,7 +844,10 @@ def get_file_listing_context(
             - total_count: Number of entries scanned (at most
               FILE_LISTING_SCAN_LIMIT)
             - truncated: Boolean indicating if list was truncated
-            - scan_limited: True if the scan stopped at FILE_LISTING_SCAN_LIMIT
+            - scan_limited: True if the scan stopped after reading
+              FILE_LISTING_SCAN_LIMIT entries (hidden ones included)
+            - matched_count: Entries matching the query, when it narrowed
+              the listing; None otherwise
             - depth: Depth level scanned
             - error: Error message if collection failed
 
@@ -861,6 +864,7 @@ def get_file_listing_context(
         "total_count": 0,
         "truncated": False,
         "scan_limited": False,
+        "matched_count": None,
         "depth": max_depth,
         "error": None,
     }
@@ -890,17 +894,19 @@ def get_file_listing_context(
         all_files: list[dict[str, Any]] = []
         queue: list[tuple[str, int]] = [(directory, 0)]
         scan_limited = False
+        scanned = 0  # every entry read, hidden ones too
 
         while queue and not scan_limited:
             path, current_depth = queue.pop(0)
             try:
                 with os.scandir(path) as entries:
                     for entry in entries:
-                        if not show_hidden and entry.name.startswith('.'):
-                            continue
-                        if len(all_files) >= FILE_LISTING_SCAN_LIMIT:
+                        if scanned >= FILE_LISTING_SCAN_LIMIT:
                             scan_limited = True
                             break
+                        scanned += 1
+                        if not show_hidden and entry.name.startswith('.'):
+                            continue
                         try:
                             is_dir = entry.is_dir(follow_symlinks=False)
                         except OSError:
@@ -930,6 +936,8 @@ def get_file_listing_context(
         ranked = _rank_files_by_relevance(all_files, query) if query else all_files
         selected = ranked[:max_files]
         context["truncated"] = scan_limited or len(ranked) > max_files
+        # How many entries the query matched, when it narrowed the listing
+        context["matched_count"] = len(ranked) if len(ranked) < len(all_files) else None
 
         files = []
         for file_info in selected:
@@ -988,8 +996,15 @@ def format_file_listing_context(context: dict[str, Any]) -> str:
 
     total_shown = f"{total_count}+" if context.get("scan_limited") else str(total_count)
 
+    matched = context.get("matched_count")
+
     # Header
-    if truncated:
+    if matched is not None:
+        header = f"Files in {directory} ({matched} of {total_shown} items match the request"
+        if len(files) < matched:
+            header += f", showing {len(files)}"
+        lines.append(header + "):")
+    elif truncated:
         lines.append(f"Files in {directory} (showing {len(files)} of {total_shown}):")
     else:
         lines.append(f"Files in {directory} ({total_count} items):")
@@ -1014,7 +1029,7 @@ def format_file_listing_context(context: dict[str, Any]) -> str:
                     lines.append(f"  {name}")
 
     # Footer if truncated
-    if truncated:
+    if truncated and matched is None:
         lines.append(f"(truncated, showing {len(files)} of {total_shown} files)")
 
     return "\n".join(lines)
