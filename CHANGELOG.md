@@ -158,6 +158,10 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- `hai-model pull` crashed on a malformed progress update from Ollama (an
+  infinite, NaN, negative or huge count) (#96). The progress fraction is now
+  clamped to 0–100% or treated as unknown, and the download continues.
+
 - **Context is sent once** (#53): the Ollama, OpenAI and Anthropic providers
   appended their own context lines after hai's system prompt, which already
   holds the context, so the model saw the directory twice and a bogus
