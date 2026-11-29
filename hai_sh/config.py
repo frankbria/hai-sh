@@ -83,6 +83,7 @@ DEFAULT_CONFIG = {
         "session_enabled": True,
         "session_max_interactions": 10,
         "session_timeout_minutes": 60,
+        "session_retention_hours": 24,
         "directory_enabled": True,
         "directory_max_patterns": 100,
         "directory_max_size_kb": 100,

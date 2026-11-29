@@ -10,6 +10,7 @@ This module provides a three-tier memory system for maintaining context:
 
 import hashlib
 import hmac
+import contextlib
 import fcntl
 import json
 import os
@@ -28,7 +29,9 @@ MAX_STORED_RESULT_CHARS = 500
 
 DEFAULT_SESSION_INTERACTIONS = 10
 DEFAULT_SESSION_TIMEOUT_MINUTES = 60
-SESSION_FILE_MAX_AGE_SECONDS = 10080 * 60  # memory.session_timeout_minutes maximum
+DEFAULT_SESSION_RETENTION_HOURS = 24
+DEFAULT_MAX_TOTAL_SIZE_MB = 10
+DEFAULT_CLEANUP_INTERVAL_HOURS = 24
 
 
 # Output longer than this isn't kept at all: redacting it costs time, and
@@ -138,6 +141,26 @@ def _signature(key: bytes, data: dict[str, Any]) -> str:
     return hmac.new(key, payload, hashlib.sha256).hexdigest()
 
 
+@contextlib.contextmanager
+def _sessions_lock(sessions: Path):
+    """Exclusive lock for changing session files (~/.hai/.sessions.lock)."""
+    sessions.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(sessions, 0o700)
+    fd = os.open(sessions.parent / ".sessions.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
+def _file_size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
 def _write_private_json(path: Path, data: dict[str, Any]) -> None:
     """Write JSON readable only by the user, replacing the file atomically."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -171,17 +194,22 @@ class SessionMemory:
         self,
         max_interactions: int = DEFAULT_SESSION_INTERACTIONS,
         timeout_minutes: int = DEFAULT_SESSION_TIMEOUT_MINUTES,
+        retention_hours: int = DEFAULT_SESSION_RETENTION_HOURS,
     ):
         """
         Initialize session memory.
 
         Args:
             max_interactions: Maximum interactions to store (default: 10)
-            timeout_minutes: A session idle this long is forgotten (default: 60)
+            timeout_minutes: A session idle this long is forgotten (default:
+                60; never more than the retention)
+            retention_hours: Any terminal's session file older than this is
+                removed (default: 24)
         """
         self.interactions: list[dict[str, Any]] = []
         self.max_interactions = max_interactions
-        self.timeout_minutes = timeout_minutes
+        self.retention_hours = retention_hours
+        self.timeout_minutes = min(timeout_minutes, retention_hours * 60)
 
     @staticmethod
     def sessions_dir() -> Path:
@@ -206,28 +234,23 @@ class SessionMemory:
         sessions = self.sessions_dir()
         path = self._session_file()
         try:
-            sessions.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.chmod(sessions, 0o700)
-            lock_fd = os.open(sessions.parent / ".sessions.lock", os.O_RDWR | os.O_CREAT, 0o600)
-        except OSError:
-            return
-        try:
             # One save at a time, so two hai runs in this terminal can't each
             # merge and then overwrite the other's interaction.
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            merged = {self._key(i): i for i in self._read_interactions(path)}
-            merged.update({self._key(i): i for i in self.interactions if self._valid(i)})
-            self.interactions = self._since_last_idle_gap(list(merged.values()))[
-                -self.max_interactions:
-            ]
-            _write_private_json(path, {"last_used": time.time(), "interactions": self.interactions})
-            # Under the lock too, so it can't remove a file another save
-            # has just written.
-            self._remove_expired(sessions)
+            with _sessions_lock(sessions):
+                self._save_locked(sessions, path)
         except OSError:
             return
-        finally:
-            os.close(lock_fd)  # closing releases the lock
+
+    def _save_locked(self, sessions: Path, path: Path) -> None:
+        merged = {self._key(i): i for i in self._read_interactions(path)}
+        merged.update({self._key(i): i for i in self.interactions if self._valid(i)})
+        self.interactions = self._since_last_idle_gap(list(merged.values()))[
+            -self.max_interactions:
+        ]
+        _write_private_json(path, {"last_used": time.time(), "interactions": self.interactions})
+        # Under the lock too, so it can't remove a file another save
+        # has just written.
+        self._remove_expired(sessions)
 
     @staticmethod
     def _key(interaction: dict[str, Any]) -> tuple:
@@ -274,9 +297,9 @@ class SessionMemory:
         )
 
     def _remove_expired(self, sessions: Path) -> None:
-        # Other terminals may use any timeout up to the schema's maximum
-        # (7 days), so their files are only removed once older than that.
-        cutoff = time.time() - max(self.timeout_minutes * 60, SESSION_FILE_MAX_AGE_SECONDS)
+        # No terminal's timeout outlives the retention, so a file older than
+        # that is of no use to anyone.
+        cutoff = time.time() - self.retention_hours * 3600
         try:
             entries = list(os.scandir(sessions))
         except OSError:
@@ -677,19 +700,8 @@ class PersistentPreferences:
     def save(self) -> None:
         """Save preferences to ~/.hai/preferences.json."""
         prefs_file = self._get_preferences_path()
-
-        # Ensure .hai directory exists
-        prefs_file.parent.mkdir(exist_ok=True)
-
-        data = {
-            "command_patterns": self.command_patterns,
-            "style_preferences": self.style_preferences,
-            "frequent_operations": self.frequent_operations,
-        }
-
         try:
-            with open(prefs_file, "w") as f:
-                json.dump(data, f, indent=2)
+            _write_private_json(prefs_file, self.to_dict())
         except OSError:
             # Can't write, ignore
             pass
@@ -842,6 +854,15 @@ class MemoryManager:
             timeout_minutes=setting(
                 "session_timeout_minutes", None, DEFAULT_SESSION_TIMEOUT_MINUTES, 1, 10080
             ),
+            retention_hours=setting(
+                "session_retention_hours", None, DEFAULT_SESSION_RETENTION_HOURS, 1, 720
+            ),
+        )
+        self.max_total_bytes = setting(
+            "max_total_size_mb", None, DEFAULT_MAX_TOTAL_SIZE_MB, 1, 100
+        ) * 1024 * 1024
+        self.cleanup_interval_hours = setting(
+            "cleanup_interval_hours", None, DEFAULT_CLEANUP_INTERVAL_HOURS, 1, 168
         )
         self.directory = DirectoryMemory(
             max_patterns=setting("directory_max_patterns", "directory_pattern_limit", 100, 10, 500),
@@ -892,6 +913,9 @@ class MemoryManager:
 
         if self.session_enabled:
             self.session.save()
+
+        if self._cleanup_due():
+            self.cleanup_old_memory()
 
         # Save directory memory
         if self._working_dir:
@@ -962,29 +986,100 @@ class MemoryManager:
         if self.enabled and self.session_enabled:
             self.session.add_interaction(query, command, "", True)
 
+    def _cleanup_marker(self) -> Path:
+        return Path.home() / ".hai" / ".last_cleanup"
+
+    def _cleanup_due(self) -> bool:
+        """True at most once per cleanup_interval_hours (marked by a file's mtime)."""
+        marker = self._cleanup_marker()
+        try:
+            if time.time() - marker.stat().st_mtime < self.cleanup_interval_hours * 3600:
+                return False
+        except OSError:
+            pass
+        try:
+            marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            marker.touch()
+        except OSError:
+            return False
+        return True
+
     def cleanup_old_memory(self) -> None:
-        """Cleanup old memory entries to manage storage size."""
+        """
+        Keep hai's memory files in ~/.hai under memory.max_total_size_mb.
+
+        Session files past the retention go first (as on every save), then
+        other terminals' session files, oldest first; if the preferences file
+        alone is still too big, its least-used commands are dropped.
+        """
         if not self.enabled:
             return
+        sessions = SessionMemory.sessions_dir()
+        current = self.session._session_file()
+        total = self._disk_bytes()["total"]
+        try:
+            with _sessions_lock(sessions) if sessions.is_dir() else contextlib.nullcontext():
+                self.session._remove_expired(sessions)
+                files = sorted(
+                    (p for p in sessions.glob("*.json") if p != current),
+                    key=lambda p: p.stat().st_mtime,
+                ) if sessions.is_dir() else []
+                total = self._disk_bytes()["total"]
+                for path in files:
+                    if total <= self.max_total_bytes:
+                        break
+                    size = _file_size(path)
+                    path.unlink()
+                    total -= size
+        except OSError:
+            return
 
-        # Session is automatically limited by max_interactions
-        # Directory patterns limited by max_patterns
-        # Preferences limited by max_patterns
+        prefs_path = self.preferences._get_preferences_path()
+        while total > self.max_total_bytes and len(self.preferences.command_patterns) > 1:
+            before = _file_size(prefs_path)
+            keep = len(self.preferences.command_patterns) // 2
+            ranked = sorted(self.preferences.command_patterns.items(), key=lambda x: x[1], reverse=True)
+            self.preferences.command_patterns = dict(ranked[:keep])
+            self.preferences._update_frequent_operations()
+            self.preferences.save()
+            total -= before - _file_size(prefs_path)
 
-        # Additional cleanup could be done here based on timestamps
-        pass
+    def _disk_bytes(self) -> dict[str, int]:
+        sessions = SessionMemory.sessions_dir()
+        try:
+            session_bytes = sum(_file_size(p) for p in sessions.glob("*.json"))
+        except OSError:
+            session_bytes = 0
+        sizes = {
+            "sessions": session_bytes,
+            "preferences": _file_size(self.preferences._get_preferences_path()),
+            "project": _file_size(self._working_dir / ".hai" / "context.json") if self._working_dir else 0,
+        }
+        # The project file lives in the project and has its own cap
+        # (directory_max_size_kb); the total is what ~/.hai holds.
+        sizes["total"] = sizes["sessions"] + sizes["preferences"]
+        return sizes
 
     def get_memory_stats(self) -> dict[str, Any]:
         """
         Get memory usage statistics.
 
         Returns:
-            dict: Memory statistics
+            dict: Counts per tier, disk_bytes (sessions, preferences, project,
+                and total for ~/.hai), session_files, limit_bytes and enabled
         """
+        sessions = SessionMemory.sessions_dir()
+        try:
+            session_files = len(list(sessions.glob("*.json")))
+        except OSError:
+            session_files = 0
         return {
             "session_count": len(self.session.interactions),
             "directory_patterns": len(self.directory.patterns),
             "preference_patterns": len(self.preferences.command_patterns),
+            "session_files": session_files,
+            "disk_bytes": self._disk_bytes(),
+            "limit_bytes": self.max_total_bytes,
             "enabled": self.enabled,
         }
 
