@@ -1111,7 +1111,12 @@ _FILE_PATTERN = re.compile(r"(?:^|\s)(?:\*|\w*)\.[A-Za-z0-9]{1,5}\b")
 def _relevance_words(text: str) -> set[str]:
     """Words for overlap: plain words plus dotted/pathy ones (app.py, src/x)."""
     words = set(re.findall(r"\w+", text))
-    words.update(re.findall(r"\w+(?:[./-]\w+)+", text))
+    # Whitespace-separated tokens with a separator inside, found without a
+    # regex that would backtrack over a long word
+    for token in text.split():
+        token = token.strip(".,;:!?\"'()[]{}<>")
+        if re.search(r"\w[./-]\w", token):
+            words.add(token)
     return {w for w in words if w not in _RELEVANCE_STOPWORDS}
 
 

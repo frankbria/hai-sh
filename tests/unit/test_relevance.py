@@ -145,3 +145,12 @@ def test_unsure_request_keeps_project_memory_only_if_it_overlaps():
 
     selected, _ = select_relevant_parts(parts, "how do I deploy", threshold=0.3)
     assert "memory_dir" in selected
+
+
+@pytest.mark.unit
+def test_huge_pasted_value_in_the_request_is_fast():
+    query = "save this to a file " + "a1" * 50_000
+    start = time.perf_counter()
+    select_relevant_parts(PARTS, query, threshold=0.3)
+    _calculate_relevance(PARTS["env"], query)
+    assert time.perf_counter() - start < 0.5
