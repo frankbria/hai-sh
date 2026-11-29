@@ -141,8 +141,12 @@ def _ignore_private_files(hai_dir: Path) -> None:
             ignored: dict[str, bool] = {}
             for line in content.splitlines():
                 rule = line.rstrip()
-                if rule.lstrip("!") in _HAI_DIR_PRIVATE:
-                    ignored[rule.lstrip("!")] = not rule.startswith("!")
+                if not rule or rule.startswith("#"):
+                    continue
+                pattern = rule.lstrip("!").lstrip("/")
+                for private in _HAI_DIR_PRIVATE:
+                    if fnmatch.fnmatchcase(private.rstrip("/"), pattern.rstrip("/")):
+                        ignored[private] = not rule.startswith("!")
             missing = [rule for rule in _HAI_DIR_PRIVATE if not ignored.get(rule)]
             if missing:
                 with open(gitignore, "a") as f:

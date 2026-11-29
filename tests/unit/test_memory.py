@@ -1638,3 +1638,16 @@ def test_a_negated_key_rule_in_the_home_gitignore_is_overridden(tmp_path, monkey
     lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
     assert lines[-1] != "!memory.key"
     assert lines.index("!memory.key") < len(lines) - 1 - lines[::-1].index("memory.key")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("negation", ["!*.key", "!memory.*", "!*"])
+def test_a_wildcard_negation_in_the_home_gitignore_is_overridden(tmp_path, monkeypatch, negation):
+    from hai_sh.memory import _memory_key
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".hai").mkdir()
+    (tmp_path / ".hai" / ".gitignore").write_text(f"memory.key\n{negation}\n")
+    _memory_key()
+    lines = (tmp_path / ".hai" / ".gitignore").read_text().splitlines()
+    assert lines.index(negation) < len(lines) - 1 - lines[::-1].index("memory.key")
