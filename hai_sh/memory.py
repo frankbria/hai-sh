@@ -2,16 +2,122 @@
 Memory system for hai-sh.
 
 This module provides a three-tier memory system for maintaining context:
-- SessionMemory: In-memory storage for current terminal session
+- SessionMemory: The current terminal session's recent interactions, kept in
+  ~/.hai/sessions/ between hai runs and dropped when the terminal changes
 - DirectoryMemory: Project-specific context stored in .hai/context.json
 - PersistentPreferences: User-wide patterns stored in ~/.hai/preferences.json
 """
 
+import fcntl
 import json
 import os
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Optional
+
+from hai_sh.redaction import redact_sensitive_output
+
+# Stored text per interaction is capped, so a session file stays small
+# (10 interactions: a few KB; the 100 allowed: well under 1 MB).
+MAX_STORED_QUERY_CHARS = 1000
+MAX_STORED_COMMAND_CHARS = 1000
+MAX_STORED_RESULT_CHARS = 500
+
+DEFAULT_SESSION_INTERACTIONS = 10
+DEFAULT_SESSION_TIMEOUT_MINUTES = 60
+SESSION_FILE_MAX_AGE_SECONDS = 10080 * 60  # memory.session_timeout_minutes maximum
+
+
+# Output longer than this isn't kept at all: redacting it costs time, and
+# only its first MAX_STORED_RESULT_CHARS would be kept anyway.
+MAX_REDACTED_RESULT_CHARS = 64 * 1024
+
+
+def _stored_text(text: Optional[str], limit: int) -> str:
+    """Redacted and capped text; '' if it still holds private key material."""
+    redacted = redact_sensitive_output(text or "")
+    if "PRIVATE KEY-----" in redacted.replace("***SSH_PRIVATE_KEY_REDACTED***", ""):
+        return ""
+    return redacted[:limit]
+
+
+def _stored_command(command: Optional[str]) -> str:
+    """A command as session memory keeps it: redacted, and not at all if it
+    passes user:password to -u/--user, which the redactor doesn't know."""
+    from hai_sh.context import _has_inline_basic_auth
+
+    if command and _has_inline_basic_auth(command[:MAX_REDACTED_RESULT_CHARS]):
+        return "(command with credentials not stored)"
+    return _stored_text(command[:MAX_REDACTED_RESULT_CHARS] if command else "", MAX_STORED_COMMAND_CHARS)
+
+
+def _stored_query(query: Optional[str]) -> str:
+    """A request as session memory keeps it; not at all if it holds -u user:pass."""
+    from hai_sh.context import _has_inline_basic_auth
+
+    if query and _has_inline_basic_auth(query[:MAX_REDACTED_RESULT_CHARS]):
+        return "(request with credentials not stored)"
+    return _stored_text(query[:MAX_REDACTED_RESULT_CHARS] if query else "", MAX_STORED_QUERY_CHARS)
+
+
+def _stored_result(result: Optional[str]) -> str:
+    """
+    The part of a command's output session memory keeps: redacted as a
+    whole first (a cut would hide the end marker of a private key from the
+    redactor), then capped; output holding key material isn't kept.
+    """
+    if not result or len(result) > MAX_REDACTED_RESULT_CHARS:
+        return ""
+    return _stored_text(result, MAX_STORED_RESULT_CHARS)
+
+
+def _process_start_time(pid: int) -> Optional[str]:
+    """
+    When a process started, from /proc (Linux); None where that's unavailable.
+
+    Together with the session ID it names one terminal session, so a later
+    terminal that gets the same ID never sees an earlier one's history.
+    """
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    # Fields after the command name (which may hold spaces) in parentheses;
+    # starttime is field 22, so index 19 after the ")".
+    fields = stat.rsplit(")", 1)[-1].split()
+    return fields[19] if len(fields) > 19 else None
+
+
+def terminal_session_id() -> str:
+    """
+    An ID for the terminal session hai runs in.
+
+    The POSIX session ID is the PID of the session leader: the shell a
+    terminal tab, window or tmux pane started. Every hai run from that shell
+    shares it, including the shell bindings' command substitutions, and a new
+    terminal gets a new one.
+    """
+    sid = os.getsid(0)
+    start = _process_start_time(sid)
+    return f"{sid}-{start}" if start else str(sid)
+
+
+def _write_private_json(path: Path, data: dict[str, Any]) -> None:
+    """Write JSON readable only by the user, replacing the file atomically."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            # UTF-8, not \u escapes: an emoji stays 4 bytes instead of 12
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 class SessionMemory:
@@ -26,15 +132,126 @@ class SessionMemory:
         max_interactions: Maximum number of interactions to store
     """
 
-    def __init__(self, max_interactions: int = 20):
+    def __init__(
+        self,
+        max_interactions: int = DEFAULT_SESSION_INTERACTIONS,
+        timeout_minutes: int = DEFAULT_SESSION_TIMEOUT_MINUTES,
+    ):
         """
         Initialize session memory.
 
         Args:
-            max_interactions: Maximum interactions to store (default: 20)
+            max_interactions: Maximum interactions to store (default: 10)
+            timeout_minutes: A session idle this long is forgotten (default: 60)
         """
         self.interactions: list[dict[str, Any]] = []
         self.max_interactions = max_interactions
+        self.timeout_minutes = timeout_minutes
+
+    @staticmethod
+    def sessions_dir() -> Path:
+        """Directory holding one file per terminal session."""
+        return Path.home() / ".hai" / "sessions"
+
+    def _session_file(self) -> Path:
+        return self.sessions_dir() / f"{terminal_session_id()}.json"
+
+    def load(self) -> None:
+        """
+        Load this terminal session's interactions, if it has any that are
+        newer than the timeout.
+        """
+        self.interactions = self._read_interactions(self._session_file())[-self.max_interactions:]
+
+    def save(self) -> None:
+        """
+        Save this terminal session's interactions (mode 600), and remove
+        other terminals' session files that are past the timeout.
+        """
+        sessions = self.sessions_dir()
+        path = self._session_file()
+        try:
+            sessions.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chmod(sessions, 0o700)
+            lock_fd = os.open(sessions.parent / ".sessions.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError:
+            return
+        try:
+            # One save at a time, so two hai runs in this terminal can't each
+            # merge and then overwrite the other's interaction.
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            merged = {self._key(i): i for i in self._read_interactions(path)}
+            merged.update({self._key(i): i for i in self.interactions if self._valid(i)})
+            self.interactions = self._since_last_idle_gap(list(merged.values()))[
+                -self.max_interactions:
+            ]
+            _write_private_json(path, {"last_used": time.time(), "interactions": self.interactions})
+            # Under the lock too, so it can't remove a file another save
+            # has just written.
+            self._remove_expired(sessions)
+        except OSError:
+            return
+        finally:
+            os.close(lock_fd)  # closing releases the lock
+
+    @staticmethod
+    def _key(interaction: dict[str, Any]) -> tuple:
+        return (interaction.get("timestamp"), interaction.get("query"), interaction.get("command"))
+
+    def _read_interactions(self, path: Path) -> list[dict[str, Any]]:
+        """Unexpired interactions saved in a session file; [] if none or unreadable."""
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        if not isinstance(data, dict):
+            return []
+        last_used = data.get("last_used")
+        if not isinstance(last_used, (int, float)) or time.time() - last_used > self.timeout_minutes * 60:
+            return []
+        interactions = data.get("interactions")
+        if not isinstance(interactions, list):
+            return []
+        return [i for i in interactions if self._valid(i)]
+
+    def _since_last_idle_gap(self, interactions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """
+        The interactions after the last idle gap longer than the timeout
+        (none, if the newest is that old): an active session keeps its
+        older requests, and one that went idle doesn't come back.
+        """
+        timeout = self.timeout_minutes * 60
+        ordered = sorted(interactions, key=lambda i: i["timestamp"])
+        later = time.time()
+        for index in range(len(ordered) - 1, -1, -1):
+            if later - ordered[index]["timestamp"] > timeout:
+                return ordered[index + 1:]
+            later = ordered[index]["timestamp"]
+        return ordered
+
+    @staticmethod
+    def _valid(interaction: Any) -> bool:
+        return (
+            isinstance(interaction, dict)
+            and isinstance(interaction.get("query"), str)
+            and isinstance(interaction.get("command"), str)
+            and isinstance(interaction.get("timestamp"), (int, float))
+        )
+
+    def _remove_expired(self, sessions: Path) -> None:
+        # Other terminals may use any timeout up to the schema's maximum
+        # (7 days), so their files are only removed once older than that.
+        cutoff = time.time() - max(self.timeout_minutes * 60, SESSION_FILE_MAX_AGE_SECONDS)
+        try:
+            entries = list(os.scandir(sessions))
+        except OSError:
+            return
+        for entry in entries:
+            try:
+                if entry.name.endswith(".json") and entry.stat().st_mtime < cutoff:
+                    os.unlink(entry.path)
+            except OSError:
+                continue
 
     def add_interaction(
         self,
@@ -52,10 +269,11 @@ class SessionMemory:
             result: Command execution result
             success: Whether the command succeeded
         """
+        # Session memory is written to disk: redact secrets and cap sizes.
         interaction = {
-            "query": query,
-            "command": command,
-            "result": result,
+            "query": _stored_query(query),
+            "command": _stored_command(command),
+            "result": _stored_result(result),
             "success": success,
             "timestamp": time.time(),
         }
@@ -97,13 +315,15 @@ class SessionMemory:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any], max_interactions: int = 20) -> "SessionMemory":
+    def from_dict(
+        cls, data: dict[str, Any], max_interactions: int = DEFAULT_SESSION_INTERACTIONS
+    ) -> "SessionMemory":
         """
         Deserialize session memory from dictionary.
 
         Args:
             data: Dictionary containing session data
-            max_interactions: Maximum interactions to store (default: 20)
+            max_interactions: Maximum interactions to store (default: 10)
 
         Returns:
             SessionMemory: New instance with loaded data
@@ -133,10 +353,12 @@ class SessionMemory:
         for interaction in self.interactions[-5:]:
             query = interaction.get("query", "")
             command = interaction.get("command", "")
+            if len(query) > 80:
+                query = query[:77] + "..."
             # Truncate long commands
             if len(command) > 50:
                 command = command[:47] + "..."
-            lines.append(f"  - \"{query}\" → {command}")
+            lines.append(f"  - \"{query}\" → {command or '(answered)'}")
 
         return "\n".join(lines)
 
@@ -523,16 +745,35 @@ class MemoryManager:
         memory_config = config.get("memory", {})
 
         self.enabled = memory_config.get("enabled", True)
+        self.session_enabled = memory_config.get("session_enabled", True)
+
+        def setting(name: str, old_name: Optional[str], default: int, low: int, high: int) -> int:
+            # A name this class used to read can only come from the user's
+            # file (the defaults merged into the config use the schema's
+            # names), so it wins. Values are kept in the schema's range:
+            # the CLI loads the config without validating it.
+            value = memory_config.get(old_name) if old_name else None
+            if value is None:
+                value = memory_config.get(name, default)
+            if not isinstance(value, int) or isinstance(value, bool):
+                return default
+            return min(max(value, low), high)
 
         # Initialize memory tiers
-        session_size = memory_config.get("session_size", 20)
-        self.session = SessionMemory(max_interactions=session_size)
-
-        dir_pattern_limit = memory_config.get("directory_pattern_limit", 100)
-        self.directory = DirectoryMemory(max_patterns=dir_pattern_limit)
-
-        pref_pattern_limit = memory_config.get("preferences_pattern_limit", 500)
-        self.preferences = PersistentPreferences(max_patterns=pref_pattern_limit)
+        self.session = SessionMemory(
+            max_interactions=setting(
+                "session_max_interactions", "session_size", DEFAULT_SESSION_INTERACTIONS, 1, 100
+            ),
+            timeout_minutes=setting(
+                "session_timeout_minutes", None, DEFAULT_SESSION_TIMEOUT_MINUTES, 1, 10080
+            ),
+        )
+        self.directory = DirectoryMemory(
+            max_patterns=setting("directory_max_patterns", "directory_pattern_limit", 100, 10, 500)
+        )
+        self.preferences = PersistentPreferences(
+            max_patterns=setting("persistent_max_patterns", "preferences_pattern_limit", 500, 50, 2000)
+        )
 
         # Working directory for directory memory
         self._working_dir: Optional[Path] = None
@@ -544,6 +785,10 @@ class MemoryManager:
 
         # Load preferences
         self.preferences.load()
+
+        # This terminal's session so far
+        if self.session_enabled:
+            self.session.load()
 
         # Load directory memory from current directory
         try:
@@ -564,6 +809,9 @@ class MemoryManager:
 
         # Save preferences
         self.preferences.save()
+
+        if self.session_enabled:
+            self.session.save()
 
         # Save directory memory
         if self._working_dir:
@@ -615,7 +863,8 @@ class MemoryManager:
             return
 
         # Update session
-        self.session.add_interaction(query, command, result, success)
+        if self.session_enabled:
+            self.session.add_interaction(query, command, result, success)
 
         # Update directory patterns (only successful commands)
         if success:
@@ -623,6 +872,15 @@ class MemoryManager:
 
         # Update preferences
         self.preferences.record_command(command, success)
+
+    def record_session_only(self, query: str, command: str = "") -> None:
+        """
+        Remember a request that wasn't run: a suggestion handed to the shell
+        binding, or a question hai answered. Only the session learns from it;
+        directory and preference patterns count commands that ran.
+        """
+        if self.enabled and self.session_enabled:
+            self.session.add_interaction(query, command, "", True)
 
     def cleanup_old_memory(self) -> None:
         """Cleanup old memory entries to manage storage size."""

@@ -108,7 +108,8 @@ def redact_sensitive_output(output: str) -> str:
 
     # Pattern 10: SSH private keys
     redacted = re.sub(
-        r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----',
+        # Any PEM private key: RSA, EC, OPENSSH, DSA, ENCRYPTED (PKCS#8), plain
+        r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----',
         '***SSH_PRIVATE_KEY_REDACTED***',
         redacted
     )
@@ -145,6 +146,14 @@ def redact_sensitive_output(output: str) -> str:
         r'postgres(ql)?://[^@]+@[^\s\n]+',
         r'postgresql://***USER:PASS_REDACTED***@***HOST_REDACTED***',
         redacted
+    )
+
+    # Pattern 16: HTTP bearer tokens (Authorization: Bearer <token>)
+    redacted = re.sub(
+        r'(\bBearer\s+)[A-Za-z0-9._~+/=-]+',
+        r'\1***BEARER_TOKEN_REDACTED***',
+        redacted,
+        flags=re.IGNORECASE
     )
 
     # Pattern 15: Generic URLs with credentials
