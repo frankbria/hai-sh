@@ -4,17 +4,29 @@ Ollama provider implementation.
 This module provides integration with Ollama for local LLM execution.
 """
 
-from typing import Any, Optional
+from __future__ import annotations
+
+import importlib.util
 import json
+from typing import TYPE_CHECKING, Any, Optional
 
 from hai_sh.providers.base import BaseLLMProvider
 
-try:
+if TYPE_CHECKING:
     import requests
 
-    REQUESTS_AVAILABLE = True
-except ImportError:
-    REQUESTS_AVAILABLE = False
+# requests takes ~70 ms to import, so it's imported when a request is made,
+# not when hai starts (`hai --version`, config errors, ...).
+REQUESTS_AVAILABLE = importlib.util.find_spec("requests") is not None
+
+
+def __getattr__(name):
+    # `hai_sh.providers.ollama.requests` (as tests patch it) still resolves
+    if name == "requests" and REQUESTS_AVAILABLE:
+        import requests
+
+        return requests
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # Default local model. Chosen by the eval in eval/ (2026-11-27): the smallest
@@ -180,6 +192,8 @@ class OllamaProvider(BaseLLMProvider):
         Raises:
             RuntimeError: If Ollama is not running or request fails
         """
+        import requests
+
         try:
             # Prepare API request
             url = f"{self.base_url}/api/generate"
@@ -329,6 +343,8 @@ class OllamaProvider(BaseLLMProvider):
         """
         if not REQUESTS_AVAILABLE:
             return False
+
+        import requests
 
         try:
             # Try to ping the Ollama API
