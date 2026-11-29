@@ -243,6 +243,12 @@ class ContextConfig(BaseModel):
         default=True,
         description="Include environment variables",
     )
+    cache_ttl_seconds: int = Field(
+        default=30,
+        description="Reuse git context for this long while git's state is unchanged (0 = off)",
+        ge=0,
+        le=3600,
+    )
     include_aliases: bool = Field(
         default=True,
         description="Include your shell aliases (passed by the shell integration) in context",

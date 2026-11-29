@@ -67,6 +67,7 @@ DEFAULT_CONFIG = {
         "summary_top": 5,
         "include_env_vars": True,
         "include_git_state": True,
+        "cache_ttl_seconds": 30,
         "include_aliases": True,
         "env_include": None,
         "env_exclude": [],

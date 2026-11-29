@@ -80,6 +80,14 @@ Not yet published to PyPI.
   `directory_max_patterns`, `persistent_max_patterns`) are now honoured;
   hai read other names before.
 
+- **Git context is cached between runs** (#51): asking several things in a
+  row in the same directory reuses the git context for up to
+  `context.cache_ttl_seconds` (default 30), unless HEAD, the index, a stash
+  or the directory changed. Collecting it went from ~7 ms to ~0.5 ms on
+  Linux, and saves more on macOS, where each git process costs ~10 ms. hai
+  now runs git with `--no-optional-locks`, so `git status` never rewrites
+  your index.
+
 - **Shell aliases and session variables in context** (#40): the bash and
   zsh integrations now pass your aliases to hai (a `hai` wrapper function
   and the key binding set `HAI_SHELL_ALIASES`), and the prompt shows up to
