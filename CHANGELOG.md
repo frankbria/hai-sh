@@ -79,7 +79,8 @@ Not yet published to PyPI.
   64 KiB window starts inside a multi-line zsh entry, the rest of that entry
   is dropped rather than sent as a command.
 - Output redaction took ~11 s on 32 KB of uppercase text (a regex rescanned
-  the run from every position). It's now linear, with the same matches.
+  the run from every position). The variable-name part is now bounded to 64
+  characters, which gives the same output in linear time.
 
 - The Ctrl+X Ctrl+H binding failed on every query when gum isn't installed:
   hai's "hai is thinking..." line was captured along with the JSON, so the

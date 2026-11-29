@@ -46,3 +46,27 @@ def test_long_uppercase_run_is_redacted_in_linear_time():
     start = time.perf_counter()
     assert redact_sensitive_output(blob) == blob
     assert time.perf_counter() - start < 0.5
+
+
+@pytest.mark.unit
+def test_back_to_back_credentials_are_both_hidden():
+    first, second = "A" * 20, "b" * 20
+    out = redact_sensitive_output("FIRST_KEY=" + first + "_NEXT_KEY=" + second)
+    assert first not in out and second not in out
+    assert out.count("***CREDENTIAL_REDACTED***") == 2
+
+
+@pytest.mark.unit
+def test_very_long_variable_name_keeps_its_text_and_hides_the_value():
+    name = "X" * 200 + "_SIGNING_KEY"
+    out = redact_sensitive_output(name + "=" + _VALUE)
+    assert out == name + "=***CREDENTIAL_REDACTED***"
+
+
+@pytest.mark.unit
+def test_long_uppercase_run_before_a_credential_is_fast():
+    text = "A" * 32_000 + " MY_TOKEN=" + _VALUE
+    start = time.perf_counter()
+    out = redact_sensitive_output(text)
+    assert time.perf_counter() - start < 0.5
+    assert _VALUE not in out

@@ -1051,7 +1051,7 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
 
 # -u/--user followed by one shell word: quoted parts, escapes and plain text.
 _USER_FLAG_ARGUMENT = re.compile(
-    r"""(?:^|\s)(?:-u|--user)(?:=|\s*)((?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])+)"""
+    r"""(?:^|\s)(['"]?)(?:-u|--user(?![\w-]))\1(?:=|\s*)((?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])+)"""
 )
 
 # Longer history entries are left out of the prompt: the formatter would cut
@@ -1113,7 +1113,7 @@ def _is_sensitive_command(command: str) -> bool:
     # The argument is one shell word, which may join quoted and unquoted
     # parts ('Alice Smith':pw), so take the whole word and look for a colon.
     for match in _USER_FLAG_ARGUMENT.finditer(command):
-        if ":" in match.group(1):
+        if ":" in match.group(2):
             return True
 
     # Anything the output redactor would hide (API keys, GitHub tokens,
@@ -1154,7 +1154,8 @@ def _read_history_tail(
         # a line and whether the line before it continues into it.
         lead = min(2, start)
         f.seek(start - lead)
-        data = f.read()
+        # Read just the window: a history file growing meanwhile adds nothing.
+        data = f.read(lead + (size - start))
     before, data = data[:lead], data[lead:]
 
     if start > 0:

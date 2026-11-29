@@ -777,3 +777,30 @@ def test_history_of_url_prefix_blobs_is_fast(monkeypatch, tmp_path):
         get_shell_history(length=100)
         timings.append((time.perf_counter() - start) * 1000)
     assert min(timings) < 100
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("flag", ["'-u'", '"-u"', "'--user'"])
+def test_quoted_user_flag_is_recognised(flag):
+    assert _is_sensitive_command(" ".join(["curl", flag, "alice:" + "open" + "sesame42", "https://x"]))
+
+
+@pytest.mark.unit
+def test_longer_options_starting_with_user_are_not_the_user_flag():
+    assert not _is_sensitive_command("curl --user-agent=build:42 https://example.com")
+    assert not _is_sensitive_command("curl --user-agent build:42 https://example.com")
+
+
+@pytest.mark.unit
+def test_user_flag_glued_to_its_value_is_recognised():
+    assert _is_sensitive_command("curl -ualice:" + "open" + "sesame42 https://x")
+
+
+@pytest.mark.unit
+def test_tail_read_stops_at_the_window(tmp_path):
+    from hai_sh.context import _read_history_tail
+
+    path = tmp_path / "h"
+    path.write_text("a\n" * 100)
+    # Only the window (plus the 2 bytes of look-behind) is read, whatever the size.
+    assert _read_history_tail(path, max_bytes=10) == "a\n" * 5
