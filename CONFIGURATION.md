@@ -867,6 +867,9 @@ memory:
   session_enabled: true         # remember this terminal's recent requests
   session_max_interactions: 10  # how many (1-100)
   session_timeout_minutes: 60   # forget them after this long idle
+  session_retention_hours: 24   # remove any terminal's session file this old
+  max_total_size_mb: 10         # cap on hai's memory files in ~/.hai
+  cleanup_interval_hours: 24    # how often the size cap is checked
   directory_enabled: true       # remember commands per project
   directory_max_patterns: 100
   directory_max_size_kb: 100    # largest .hai/context.json
@@ -887,8 +890,15 @@ into the prompt.
   text is capped (500 characters of output per request), so a file stays a
   few KB.
 - **How long**: a session idle for `session_timeout_minutes` is forgotten.
-  Its file is removed by a later save once it's a week old (the longest
-  timeout another terminal could use).
+  Any terminal's session file older than `session_retention_hours` is
+  removed on the next save (so the timeout can't be longer than that).
+
+### Memory size
+
+Once every `cleanup_interval_hours`, hai checks the size of its memory files
+in `~/.hai` (session files and `preferences.json`). Over `max_total_size_mb`,
+it removes other terminals' session files, oldest first, then the
+least-used preferences. `hai --debug` prints the current use.
 
 Set `session_enabled: false` to keep nothing between runs.
 

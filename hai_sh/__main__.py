@@ -947,6 +947,16 @@ def main():
         # Initialize memory manager
         memory_manager = MemoryManager(config)
         memory_manager.load_all()
+        if debug_mode:
+            stats = memory_manager.get_memory_stats()
+            disk = stats["disk_bytes"]
+            print(
+                f"Debug: memory: {stats['session_count']} session interactions,"
+                f" {stats['session_files']} session files, {stats['preference_patterns']}"
+                f" preferences; ~/.hai uses {disk['total'] // 1024} KB of"
+                f" {stats['limit_bytes'] // (1024 * 1024)} MB",
+                file=sys.stderr,
+            )
 
         # Determine color settings for status messages
         use_colors = should_use_color() and not args.no_color

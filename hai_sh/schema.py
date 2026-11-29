@@ -295,6 +295,12 @@ class MemoryConfig(BaseModel):
         ge=1,
         le=100,
     )
+    session_retention_hours: int = Field(
+        default=24,
+        description="Remove any terminal's session file older than this (hours)",
+        ge=1,
+        le=720,
+    )
     session_timeout_minutes: int = Field(
         default=60,
         description="Forget a terminal session's memory after this many idle minutes",
@@ -329,13 +335,13 @@ class MemoryConfig(BaseModel):
     )
     cleanup_interval_hours: int = Field(
         default=24,
-        description="How often to cleanup old memory entries (hours)",
+        description="How often to check memory size and remove old files (hours)",
         ge=1,
         le=168,
     )
     max_total_size_mb: int = Field(
         default=10,
-        description="Maximum total memory storage size (MB)",
+        description="Largest total size of hai's memory files in ~/.hai (MB)",
         ge=1,
         le=100,
     )

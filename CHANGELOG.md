@@ -90,6 +90,14 @@ Not yet published to PyPI.
   written by earlier versions is unsigned, so it's ignored once and then
   rebuilt.
 
+- **Memory cleans up after itself** (#46): session files of any terminal
+  older than `memory.session_retention_hours` (default 24) are removed, and
+  once every `memory.cleanup_interval_hours` hai keeps its memory files in
+  `~/.hai` under `memory.max_total_size_mb` (default 10) by removing the
+  oldest session files, then the least-used preferences. Both settings
+  existed in the schema but did nothing. `hai --debug` shows memory use.
+  `preferences.json` is now written mode 600.
+
 - **The prompt fits the model's context window** (#48): the context budget is
   what's left of the window after hai's instructions, the request, the reply
   (`num_predict`/`max_tokens`) and a 5% margin, capped by
