@@ -1256,6 +1256,10 @@ def _budget_context(
                 # Cut at a line boundary, leaving room for the "\n..." marker;
                 # whatever the cut leaves unused stays available.
                 max_chars = remaining_tokens * CHARS_PER_TOKEN - 4
+                if "\n" not in content[:max_chars]:
+                    # Not even the first line fits; half a line isn't context
+                    dropped.append(key)
+                    continue
                 cut = content[:max_chars].rsplit("\n", 1)[0] + "\n..."
                 # The cut assumes ASCII; text with non-ASCII characters costs
                 # more, so drop lines until it fits.
