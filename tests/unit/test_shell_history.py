@@ -864,3 +864,54 @@ def test_multiline_command_is_shown_on_one_line():
     formatted = format_shell_history({"commands": ["for f in *; do\n  echo $f\ndone"], "shell_type": "zsh"})
     assert "  1. for f in *; do\\n  echo $f\\ndone" in formatted
     assert len(formatted.splitlines()) == 2
+
+
+@pytest.mark.unit
+def test_window_inside_one_huge_timestamped_entry_yields_nothing(monkeypatch, tmp_path):
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    content = "#1700000000\necho old\n#1700000001\nexport PASSWORD=$(cat <<EOF\n" + "filler\n" * 50 + "opensesame42\nEOF\n)\n"
+    (tmp_path / ".bash_history").write_text(content)
+    monkeypatch.setattr(ctx, "HISTORY_TAIL_BYTES", 60)  # inside the heredoc, no marker
+
+    assert get_shell_history(length=10)["commands"] == []
+
+
+@pytest.mark.unit
+def test_indented_hash_number_inside_an_entry_is_not_a_timestamp(monkeypatch, tmp_path):
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_history").write_text(
+        "#1700000000\nexport PASSWORD=$(cat <<EOF\n  #123\nopensesame42\nEOF\n)\n#1700000001\nls\n"
+    )
+
+    assert get_shell_history(length=10)["commands"] == ["ls"]
+
+
+@pytest.mark.unit
+def test_line_continuation_between_flag_and_value_is_joined():
+    assert _is_sensitive_command("curl -u \\\n  alice:" + "open" + "sesame42 https://example.com")
+
+
+@pytest.mark.unit
+def test_window_cut_is_decided_from_the_same_read(monkeypatch, tmp_path):
+    """History appended after the read mustn't make hai think the window was cut."""
+    from hai_sh import context as ctx
+
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / ".bash_history"
+    path.write_text("untimed one\n#1700000000\ntimed two\n")
+    real_read = ctx._read_history_window
+
+    def read_then_grow(*args, **kwargs):
+        result = real_read(*args, **kwargs)
+        with open(path, "a") as f:
+            f.write("#1700000001\n" + "x" * (ctx.HISTORY_TAIL_BYTES + 10) + "\n")
+        return result
+
+    monkeypatch.setattr(ctx, "_read_history_window", read_then_grow)
+
+    assert get_shell_history(length=10)["commands"] == ["untimed one", "timed two"]

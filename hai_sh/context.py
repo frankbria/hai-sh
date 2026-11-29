@@ -1050,6 +1050,9 @@ def _get_history_file_path(shell_type: str) -> Optional[Path]:
     return None
 
 
+_MAYBE_USER_FLAG = re.compile(r"-[A-Za-z]*u")
+
+
 def _has_inline_basic_auth(command: str) -> bool:
     """
     True if the command passes user:password to -u/--user (curl, wget).
@@ -1058,6 +1061,11 @@ def _has_inline_basic_auth(command: str) -> bool:
     works: -u 'Alice Smith':pw, "--user=alice:pw", '-ualice:pw'. A short-flag
     cluster ending in u (-su) takes the next word, as curl does.
     """
+    # Splitting is slow (pure Python); most commands can't hold the flag.
+    if not _MAYBE_USER_FLAG.search(command):
+        return False
+    # The shell drops a backslash-newline (line continuation) before parsing.
+    command = command.replace("\\\n", "")
     try:
         words = shlex.split(command)
     except ValueError:  # unbalanced quotes
@@ -1154,6 +1162,15 @@ def _read_history_tail(
     max_bytes: Optional[int] = None,
     continuation: Optional[bytes] = None,
 ) -> str:
+    """The text of _read_history_window()."""
+    return _read_history_window(path, max_bytes, continuation)[0]
+
+
+def _read_history_window(
+    path: Path,
+    max_bytes: Optional[int] = None,
+    continuation: Optional[bytes] = None,
+) -> tuple[str, bool]:
     """
     Read the last max_bytes of a history file, starting at a whole entry.
 
@@ -1161,6 +1178,10 @@ def _read_history_tail(
     every line but the last of a multi-line entry with a backslash), the rest
     of an entry that began before the window is dropped too, so a fragment
     such as the value of a multi-line PASSWORD= never looks like a command.
+
+    Returns:
+        tuple: (text, cut), where cut is True if the file was larger than
+            the window when it was read
     """
     if max_bytes is None:
         max_bytes = HISTORY_TAIL_BYTES
@@ -1182,7 +1203,7 @@ def _read_history_tail(
         else:
             newline = data.find(b"\n")
             if newline == -1:
-                return ""
+                return "", True
             # The cut line's end may sit just before the window (when the
             # window starts on its newline), so look at both parts together.
             cut_line = before + data[:newline]
@@ -1194,7 +1215,17 @@ def _read_history_tail(
             while i < len(lines) and lines[i].endswith(continuation):
                 i += 1
             data = b"\n".join(lines[i + 1:])
-    return data.decode("utf-8", errors="replace")
+    return data.decode("utf-8", errors="replace"), start > 0
+
+
+def _starts_with_bash_timestamp(path: Path) -> bool:
+    """True if the history file's first line is a bash '#<epoch>' marker."""
+    try:
+        with open(path, "rb") as f:
+            first = f.readline(32).decode("ascii", errors="replace").rstrip("\r\n")
+    except OSError:
+        return False
+    return bool(_BASH_TIMESTAMP.match(first))
 
 
 def _parse_bash_history(lines: list[str], window_cut: bool = False) -> list[str]:
@@ -1214,7 +1245,9 @@ def _parse_bash_history(lines: list[str], window_cut: bool = False) -> list[str]
     Returns:
         list: Parsed commands
     """
-    if not any(_BASH_TIMESTAMP.match(line.strip()) for line in lines):
+    # bash writes the marker at the start of its own line; an indented "#123"
+    # is part of a command (say, a heredoc), not a marker.
+    if not any(_BASH_TIMESTAMP.match(line.rstrip("\r")) for line in lines):
         return [line.strip() for line in lines if line.strip()]
 
     commands: list[str] = []
@@ -1228,7 +1261,7 @@ def _parse_bash_history(lines: list[str], window_cut: bool = False) -> list[str]
 
     for line in lines:
         stripped = line.strip()
-        if _BASH_TIMESTAMP.match(stripped):
+        if _BASH_TIMESTAMP.match(line.rstrip("\r")):
             flush()
             entry = []
         elif entry is None:
@@ -1368,7 +1401,7 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
 
         # Read history file
         try:
-            content = _read_history_tail(
+            content, window_cut = _read_history_window(
                 history_path, continuation=b"\\" if shell_type == "zsh" else None
             )
         except PermissionError:
@@ -1387,8 +1420,16 @@ def get_shell_history(length: int = 10) -> dict[str, Any]:
         else:
             # Default to bash parsing
             lines = content.split("\n")
-            window_cut = history_path.stat().st_size > HISTORY_TAIL_BYTES
-            all_commands = _parse_bash_history(lines, window_cut=window_cut)
+            if (
+                window_cut
+                and not any(_BASH_TIMESTAMP.match(line.rstrip("\r")) for line in lines)
+                and _starts_with_bash_timestamp(history_path)
+            ):
+                # A timestamped history whose window holds no marker is inside
+                # one entry longer than the window: nothing usable in it.
+                all_commands = []
+            else:
+                all_commands = _parse_bash_history(lines, window_cut=window_cut)
 
         context["total_count"] = len(all_commands)
 
