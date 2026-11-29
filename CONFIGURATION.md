@@ -826,6 +826,20 @@ Git: feature-branch, 3 uncommitted changes, 2 staged files
 | `include_directory_memory` | `true` | Commands you ran in this project |
 | `context_relevance_threshold` | `0.3` | How much of the request's wording (0-1) a source must share to be kept when the request doesn't clearly need it. hai keeps the sources a request names ("branch" means git, "file" means the listing) whatever their score, and keeps everything when the request points nowhere. `0` keeps every source. |
 
+### Summaries: `history_summary_window`, `summary_top`
+
+Long context is condensed rather than cut:
+
+- **History**: a run of the same command is one line, `git status (×3)`, and
+  the `history_summary_window` (default 100) commands before the newest
+  `history_length` are summed up by program:
+  `Earlier (100 commands): git 34, pytest 12, make 8, vim 5, ls 4`.
+  Commands the history filter rejects aren't counted. `0` turns the line off.
+- **File listing**: when it's cut to `file_listing_max_files`, a last line
+  says what's left out: `… not shown: 230 entries (180 .js, 40 .md, 10 directories)`.
+
+`summary_top` (default 5) sets how many programs a summary names.
+
 ### `max_context_tokens`
 
 **Type**: `integer`
