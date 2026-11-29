@@ -154,7 +154,9 @@ def install_shell_integration(shell: Optional[str] = None) -> int:
 def main():
     """Main entry point for hai-install-shell command."""
     import argparse
-    
+
+    from hai_sh import __version__
+
     parser = argparse.ArgumentParser(
         prog="hai-install-shell",
         description="Install hai-sh shell integration files",
@@ -168,7 +170,7 @@ def main():
     parser.add_argument(
         '--version',
         action='version',
-        version='hai-sh 0.1.4'
+        version=f'hai-sh {__version__}'
     )
     
     args = parser.parse_args()

@@ -1,0 +1,251 @@
+name: Publish
+
+# Builds hai-sh and uploads it to TestPyPI or PyPI. It runs only when someone
+# starts it by hand (Actions > Publish > Run workflow), never on a push, PR,
+# tag or schedule.
+#
+# No API token is stored anywhere. Each index trusts this workflow file
+# through "trusted publishing", set up once per index (see RELEASING.md).
+# Until that setup exists the upload step fails and nothing is published.
+#
+#   testpypi  Builds the version you type (for example 0.1.5rc1) from the
+#             branch you pick, without changing the repository, uploads it to
+#             test.pypi.org, then downloads it back and runs it on Linux and
+#             macOS, Python 3.9 and 3.13.
+#   pypi      Builds the version already in pyproject.toml (bumped in a PR),
+#             only from main, and only if CHANGELOG.md has a "## vX" section.
+#
+# Every run first builds, checks the package and runs the full test suite;
+# any failure stops the run before an upload.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Where to upload"
+        type: choice
+        options: [testpypi, pypi]
+        default: testpypi
+      version:
+        description: "Version to build. TestPyPI: required, e.g. 0.1.5rc1. PyPI: leave empty."
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refuse PyPI from anything but main
+        if: inputs.target == 'pypi' && github.ref != 'refs/heads/main'
+        run: |
+          echo "PyPI releases are built from main only; this run is on $GITHUB_REF." >&2
+          exit 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install build tools
+        run: python -m pip install --upgrade pip build twine packaging
+      - name: Set and check the version
+        id: version
+        env:
+          TARGET: ${{ inputs.target }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          version="$(python scripts/release_version.py --target "$TARGET" --version "$VERSION")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building hai-sh $version for $TARGET"
+      - name: Build
+        run: python -m build
+      - name: Check the package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -m twine check --strict dist/*
+          ls -l dist
+          test -f "dist/hai_sh-${VERSION}-py3-none-any.whl"
+          test -f "dist/hai_sh-${VERSION}.tar.gz"
+          test "$(ls dist | wc -l)" -eq 2
+          sha256sum dist/*
+      - name: Install the wheel in a clean venv and run it
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/bin/pip" install dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/smoke/bin/python" -I "$GITHUB_WORKSPACE/scripts/check_installed.py" "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  tests:
+    name: Full test suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Install zsh
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+      - name: Install from uv.lock
+        run: uv sync --frozen --extra dev
+      - name: Run tests
+        run: uv run --frozen --no-sync pytest
+
+  publish-testpypi:
+    name: Upload to TestPyPI
+    needs: [build, tests]
+    if: inputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/hai-sh/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: src
+      - name: Stop if TestPyPI already has other files for this version
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 src/scripts/check_uploaded.py --before https://test.pypi.org "$VERSION" dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          print-hash: true
+          # No skip-existing: the index itself accepts a file it already has
+          # only when it is byte-for-byte the same, and refuses any other file
+          # of that name in the same request. So re-running the failed jobs of
+          # this run finishes a partial upload, and files from another build
+          # can never be mixed in, even if one appears after the step above.
+      - name: Check TestPyPI serves the files this run built
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 src/scripts/check_uploaded.py https://test.pypi.org "$VERSION" dist/
+
+  verify-testpypi:
+    name: Install from TestPyPI (${{ matrix.os }}, py${{ matrix.python }})
+    needs: [build, publish-testpypi]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.9", "3.13"]
+        # ubuntu-latest is Ubuntu 26.04, which has no Python 3.9 build for
+        # setup-python, so the 3.9 Linux check runs on Ubuntu 24.04.
+        exclude:
+          - os: ubuntu-latest
+            python: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python: "3.9"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: built/
+      - name: Download hai-sh alone from TestPyPI
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # --no-deps: only hai-sh itself comes from TestPyPI. Its dependencies
+          # come from PyPI below, so a look-alike package on TestPyPI can't
+          # stand in for one of them.
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if python -m pip download --no-deps --only-binary=:all: \
+                 --index-url https://test.pypi.org/simple/ \
+                 "hai-sh==$VERSION" -d fetched/; then
+              break
+            fi
+            echo "Not on TestPyPI yet (try $attempt); waiting 30s"
+            sleep 30
+          done
+          ls fetched/hai_sh-"$VERSION"-py3-none-any.whl
+      - name: Check it is the wheel this run built
+        shell: python
+        run: |
+          import hashlib, pathlib
+          built = sorted(pathlib.Path("built").glob("*.whl"))
+          fetched = sorted(pathlib.Path("fetched").glob("*.whl"))
+          assert len(built) == len(fetched) == 1, (built, fetched)
+          a, b = (hashlib.sha256(p.read_bytes()).hexdigest() for p in (built[0], fetched[0]))
+          print("built  ", a)
+          print("fetched", b)
+          assert a == b, "TestPyPI serves a different file than this run built"
+      - name: Install it with its dependencies from PyPI and run it
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          python -m venv "$RUNNER_TEMP/user"
+          "$RUNNER_TEMP/user/bin/pip" install fetched/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/user/bin/python" -I "$GITHUB_WORKSPACE/scripts/check_installed.py" "$VERSION"
+
+  publish-pypi:
+    name: Upload to PyPI
+    needs: [build, tests]
+    if: inputs.target == 'pypi' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/hai-sh/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: src
+      - name: Stop if PyPI already has other files for this version
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 src/scripts/check_uploaded.py --before https://pypi.org "$VERSION" dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          # No skip-existing; see the TestPyPI job.
+          print-hash: true
+      - name: Check PyPI serves the files this run built
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 src/scripts/check_uploaded.py https://pypi.org "$VERSION" dist/
