@@ -75,6 +75,12 @@ Not yet published to PyPI.
   a project with a 50,000-file `node_modules` took ~860 ms per query at the
   default depth of 1 and now takes ~3 ms.
 
+- **Git context lists what changed** (#42): the prompt now names the dirty
+  files under "Staged", "Unstaged" and "Untracked" (five per list, then
+  "+N more") and the newest three stashes with their descriptions. Paths with
+  spaces, quotes or renames are exact, and dirty files and ahead/behind come
+  from one `git status --porcelain=v2 --branch` call instead of three.
+
 ### Fixed
 
 - The Ctrl+X Ctrl+H binding failed on every query when gum isn't installed:

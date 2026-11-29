@@ -15,6 +15,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
+from hai_sh.redaction import redact_sensitive_output
+
 # Cache for git availability check (avoids repeated subprocess calls)
 _git_available: Optional[bool] = None
 
@@ -1410,186 +1412,162 @@ def format_shell_history(context: dict[str, Any]) -> str:
 # ============================================================================
 
 
-def _get_dirty_files(directory: str) -> dict[str, list[str]]:
+def _run_git_bytes(directory: str, *args: str) -> Optional[str]:
     """
-    Get lists of staged, unstaged, and untracked files.
+    Run a git command and return its output decoded, or None if it failed.
 
-    Args:
-        directory: Directory to check
-
-    Returns:
-        dict: Dictionary with 'staged', 'unstaged', 'untracked' lists
+    Output is read as bytes and decoded with backslash escapes, so a filename
+    that isn't valid UTF-8 can't raise, and no newline translation alters paths.
     """
-    dirty_files = {
-        "staged": [],
-        "unstaged": [],
-        "untracked": [],
-    }
-
     try:
         result = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            timeout=5,
+            ["git", *args], cwd=directory, capture_output=True, timeout=5
         )
-
-        if result.returncode != 0:
-            return dirty_files
-
-        # Split on newlines, preserving leading spaces (important for porcelain format)
-        # Only strip the trailing newline, not leading whitespace
-        for line in result.stdout.rstrip("\n").split("\n"):
-            if not line or len(line) < 3:
-                continue
-
-            staged_status = line[0]
-            unstaged_status = line[1]
-            filename = line[3:].strip()
-
-            # Handle renamed files (old -> new format)
-            if " -> " in filename:
-                filename = filename.split(" -> ")[-1]
-
-            # Staged changes (not untracked)
-            if staged_status != " " and staged_status != "?":
-                dirty_files["staged"].append(filename)
-
-            # Unstaged changes
-            if unstaged_status != " " and unstaged_status != "?":
-                dirty_files["unstaged"].append(filename)
-
-            # Untracked files
-            if staged_status == "?" and unstaged_status == "?":
-                dirty_files["untracked"].append(filename)
-
     except (subprocess.TimeoutExpired, OSError):
-        pass
+        return None
+    if result.returncode != 0:
+        return None
+    # backslashreplace keeps a non-UTF-8 byte as \xff, the form bash's
+    # $'...' quoting understands, instead of a lossy U+FFFD.
+    return result.stdout.decode("utf-8", errors="backslashreplace")
 
-    return dirty_files
 
-
-def _get_ahead_behind_count(directory: str) -> tuple[int, int, Optional[str]]:
+def _parse_status_v2(output: str) -> dict[str, Any]:
     """
-    Get ahead/behind count relative to remote tracking branch.
-
-    Args:
-        directory: Git repository directory
+    Parse ``git status --porcelain=v2 --branch -z`` output.
 
     Returns:
-        tuple: (ahead_count, behind_count, remote_branch)
+        dict: 'branch', 'oid' (None before the first commit), 'remote_branch',
+            'ahead', 'behind' and 'dirty_files' ('staged', 'unstaged',
+            'untracked' path lists)
     """
-    ahead = 0
-    behind = 0
-    remote_branch = None
+    info: dict[str, Any] = {
+        "branch": None,
+        "oid": None,
+        "remote_branch": None,
+        "ahead": 0,
+        "behind": 0,
+        "dirty_files": {"staged": [], "unstaged": [], "untracked": []},
+    }
+    dirty_files = info["dirty_files"]
 
+    records = iter(output.split("\0"))
+    for record in records:
+        if record.startswith("# branch.oid "):
+            oid = record[len("# branch.oid "):]
+            info["oid"] = None if oid == "(initial)" else oid
+        elif record.startswith("# branch.head "):
+            head = record[len("# branch.head "):]
+            # Same name `git rev-parse --abbrev-ref HEAD` gives when detached.
+            info["branch"] = "HEAD" if head == "(detached)" else head
+        elif record.startswith("# branch.upstream "):
+            info["remote_branch"] = record[len("# branch.upstream "):]
+        elif record.startswith("# branch.ab "):
+            # "# branch.ab +<ahead> -<behind>"
+            try:
+                a, b = record[len("# branch.ab "):].split()
+                info["ahead"], info["behind"] = int(a.lstrip("+")), int(b.lstrip("-"))
+            except ValueError:
+                pass
+        elif record.startswith("? "):
+            dirty_files["untracked"].append(record[2:])
+        elif record[:2] in ("1 ", "2 ", "u "):
+            # Fields before the path: 8 for changed, 9 for renamed/copied
+            # (followed by the original path as its own record), 10 for unmerged.
+            kind = record[0]
+            fields = record.split(" ", {"1": 8, "2": 9, "u": 10}[kind])
+            if len(fields) < 2:
+                continue
+            xy, path = fields[1], fields[-1]
+            if kind == "2":
+                next(records, None)  # skip the original path
+            if kind == "u":
+                # A conflict is both staged and unstaged, as `git status` shows it.
+                dirty_files["staged"].append(path)
+                dirty_files["unstaged"].append(path)
+                continue
+            if xy[0] != ".":
+                dirty_files["staged"].append(path)
+            if len(xy) > 1 and xy[1] != ".":
+                dirty_files["unstaged"].append(path)
+
+    return info
+
+
+def _get_upstream_counts(directory: str) -> tuple[int, int, Optional[str]]:
+    """
+    Ahead/behind counts against the upstream, for when `git status` can't
+    run (a bare repository has no work tree but may still track a branch).
+
+    Returns:
+        tuple: (ahead_count, behind_count, remote_branch or None)
+    """
+    remote = _run_git_bytes(
+        directory, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"
+    )
+    if not remote or not remote.strip():
+        return 0, 0, None
+    remote_branch = remote.strip()
+    counts = _run_git_bytes(directory, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
     try:
-        # Get the upstream tracking branch
-        result = subprocess.run(
-            ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-
-        if result.returncode != 0:
-            # No upstream tracking branch
-            return ahead, behind, None
-
-        remote_branch = result.stdout.strip()
-
-        # Get ahead/behind counts
-        result = subprocess.run(
-            ["git", "rev-list", "--left-right", "--count", f"HEAD...{remote_branch}"],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-
-        if result.returncode == 0:
-            parts = result.stdout.strip().split()
-            if len(parts) == 2:
-                ahead = int(parts[0])
-                behind = int(parts[1])
-
-    except (subprocess.TimeoutExpired, OSError, ValueError):
-        pass
-
+        ahead, behind = (int(n) for n in (counts or "").split())
+    except ValueError:
+        return 0, 0, remote_branch
     return ahead, behind, remote_branch
 
 
-def _get_stash_count(directory: str) -> int:
+def _get_stashes(directory: str) -> list[dict[str, str]]:
     """
-    Get the number of stashes.
+    Get every stash with its description, newest first.
 
     Args:
         directory: Git repository directory
 
     Returns:
-        int: Number of stashes
+        list: Dicts with 'ref' (e.g. 'stash@{0}') and 'message'
+            (e.g. 'On main: wip login form')
     """
-    try:
-        result = subprocess.run(
-            ["git", "stash", "list"],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-
-        if result.returncode == 0 and result.stdout.strip():
-            return len(result.stdout.strip().split("\n"))
-
-    except (subprocess.TimeoutExpired, OSError):
-        pass
-
-    return 0
+    output = _run_git_bytes(
+        directory, "stash", "list", "--no-show-signature", "--format=%gd%x00%gs"
+    )
+    stashes = []
+    # Split on "\n" only: a message may hold other line separators (U+2028).
+    for line in (output or "").split("\n"):
+        ref, sep, message = line.partition("\0")
+        # Lines without the separator aren't stash records (signature output)
+        if sep and ref:
+            stashes.append({"ref": ref, "message": message})
+    return stashes
 
 
-def _get_recent_commits(directory: str, max_commits: int = 5) -> list[dict[str, str]]:
+def _get_recent_commits(
+    directory: str, max_commits: int = 5, revision: str = "HEAD"
+) -> list[dict[str, str]]:
     """
     Get recent commit history.
 
     Args:
         directory: Git repository directory
         max_commits: Maximum number of commits to return
+        revision: Commit to start from (the one `git status` reported, so the
+            log matches it even if HEAD moves in between)
 
     Returns:
-        list: List of dicts with 'hash' and 'message' keys
+        list: List of dicts with 'hash' (abbreviated) and 'message' keys
     """
+    if max_commits <= 0:
+        return []
+    output = _run_git_bytes(
+        directory, "log", f"-{max_commits}", "--no-decorate", "--no-show-signature",
+        "--format=%h%x00%s", revision, "--",
+    )
     commits = []
-
-    try:
-        result = subprocess.run(
-            ["git", "log", f"-{max_commits}", "--oneline", "--no-decorate"],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-
-        if result.returncode == 0:
-            for line in result.stdout.strip().split("\n"):
-                if not line:
-                    continue
-                parts = line.split(" ", 1)
-                if len(parts) >= 2:
-                    commits.append({
-                        "hash": parts[0],
-                        "message": parts[1],
-                    })
-                elif len(parts) == 1:
-                    commits.append({
-                        "hash": parts[0],
-                        "message": "",
-                    })
-
-    except (subprocess.TimeoutExpired, OSError):
-        pass
-
+    for line in (output or "").split("\n"):
+        hash_val, sep, message = line.partition("\0")
+        # Lines without the separator aren't commit records (e.g. signature
+        # output when log.showSignature is set).
+        if sep and hash_val:
+            commits.append({"hash": hash_val, "message": message})
     return commits
 
 
@@ -1600,10 +1578,10 @@ def get_git_context_enhanced(
     """
     Collect enhanced git repository information.
 
-    Extends the basic git context with additional details:
+    Collects the same fields as get_git_context() plus:
     - List of dirty files by status (staged, unstaged, untracked)
     - Ahead/behind counts relative to remote
-    - Stash count
+    - Stashes with their descriptions
     - Recent commit history
     - Remote tracking branch info
 
@@ -1624,6 +1602,7 @@ def get_git_context_enhanced(
             - ahead_count: Commits ahead of remote
             - behind_count: Commits behind remote
             - stash_count: Number of stashes
+            - stashes: List of stashes (ref, message), newest first
             - recent_commits: List of recent commits (hash, message)
             - remote_branch: Remote tracking branch name
             - error: Error message if collection failed
@@ -1633,44 +1612,105 @@ def get_git_context_enhanced(
         >>> print(context['dirty_files'])
         {'staged': ['file.py'], 'unstaged': [], 'untracked': ['new.txt']}
     """
-    # Start with basic git context
-    basic_context = get_git_context(directory)
-
-    # Initialize enhanced fields
-    context = {
-        **basic_context,
+    context: dict[str, Any] = {
+        "is_git_repo": False,
+        "branch": None,
+        "is_clean": True,
+        "has_staged": False,
+        "has_unstaged": False,
+        "has_untracked": False,
+        "commit_hash": None,
+        "error": None,
         "dirty_files": {"staged": [], "unstaged": [], "untracked": []},
         "ahead_count": 0,
         "behind_count": 0,
         "stash_count": 0,
+        "stashes": [],
         "recent_commits": [],
         "remote_branch": None,
     }
 
-    # If not a git repo or there's an error, return early
-    if not context["is_git_repo"] or context.get("error"):
-        return context
+    try:
+        if directory is None:
+            directory = os.getcwd()
 
-    # Determine directory
-    if directory is None:
-        directory = os.getcwd()
+        is_available, error_msg = _is_git_available()
+        if not is_available:
+            context["error"] = error_msg
+            return context
 
-    # Get detailed dirty files
-    context["dirty_files"] = _get_dirty_files(directory)
+        # One status call gives branch, commit, dirty files and ahead/behind,
+        # so the whole context takes three git processes (each ~10 ms on macOS).
+        status = _run_git_bytes(directory, "status", "--porcelain=v2", "--branch", "-z")
+        if status is None:
+            # Not a repository, or one without a work tree (a bare repository),
+            # where status fails but branch and commit still exist.
+            basic = get_git_context(directory)
+            context.update(basic)
+            if basic.get("is_git_repo"):
+                # Status can also fail by timing out in a huge repository;
+                # stashes are still worth showing.
+                context["stashes"] = _get_stashes(directory)
+                context["stash_count"] = len(context["stashes"])
+            if basic.get("is_git_repo") and basic.get("commit_hash"):
+                context["recent_commits"] = _get_recent_commits(directory, max_commits)
+                ahead, behind, remote = _get_upstream_counts(directory)
+                context.update(ahead_count=ahead, behind_count=behind, remote_branch=remote)
+            return context
 
-    # Get ahead/behind counts
-    ahead, behind, remote = _get_ahead_behind_count(directory)
-    context["ahead_count"] = ahead
-    context["behind_count"] = behind
-    context["remote_branch"] = remote
+        info = _parse_status_v2(status)
+        dirty = info["dirty_files"]
+        context.update({
+            "is_git_repo": True,
+            "branch": info["branch"],
+            "dirty_files": dirty,
+            "is_clean": not (dirty["staged"] or dirty["unstaged"] or dirty["untracked"]),
+            "has_staged": bool(dirty["staged"]),
+            "has_unstaged": bool(dirty["unstaged"]),
+            "has_untracked": bool(dirty["untracked"]),
+            "ahead_count": info["ahead"],
+            "behind_count": info["behind"],
+            "remote_branch": info["remote_branch"],
+        })
 
-    # Get stash count
-    context["stash_count"] = _get_stash_count(directory)
+        context["stashes"] = _get_stashes(directory)
+        context["stash_count"] = len(context["stashes"])
 
-    # Get recent commits
-    context["recent_commits"] = _get_recent_commits(directory, max_commits)
+        if info["oid"]:
+            context["recent_commits"] = _get_recent_commits(directory, max_commits, info["oid"])
+            # The newest commit's abbreviation is HEAD's, as `rev-parse --short`
+            # would give; without commits in the list, fall back to 7 characters.
+            if context["recent_commits"]:
+                context["commit_hash"] = context["recent_commits"][0]["hash"]
+            else:
+                short = _run_git_bytes(directory, "rev-parse", "--short", info["oid"])
+                context["commit_hash"] = short.strip() if short else info["oid"][:7]
+    except OSError as e:
+        context["error"] = f"Error running git command: {e}"
 
     return context
+
+
+# The prompt goes to a small local model, so dirty paths and stashes are capped.
+GIT_MAX_PATHS_SHOWN = 5
+GIT_MAX_STASHES_SHOWN = 3
+GIT_MAX_STASH_MESSAGE_CHARS = 80
+
+
+def _one_line(text: str) -> str:
+    """Escape control characters, so a file name or message can't start a new prompt line."""
+    return "".join(
+        c if c.isprintable() or c == " " else c.encode("unicode_escape").decode("ascii")
+        for c in text
+    )
+
+
+def _format_path_list(paths: list[str], limit: int = GIT_MAX_PATHS_SHOWN) -> str:
+    """Join paths with commas, showing at most `limit` and a '(+N more)' count."""
+    shown = ", ".join(_one_line(redact_sensitive_output(p)) for p in paths[:limit])
+    if len(paths) > limit:
+        shown += f" (+{len(paths) - limit} more)"
+    return shown
 
 
 def format_git_context_enhanced(context: dict[str, Any]) -> str:
@@ -1705,7 +1745,7 @@ def format_git_context_enhanced(context: dict[str, Any]) -> str:
     lines.append("Git Repository: Yes")
 
     # Branch and commit
-    branch = context.get("branch", "unknown")
+    branch = _one_line(context.get("branch") or "unknown")
     if context.get("commit_hash"):
         branch = f"{branch} ({context['commit_hash']})"
     lines.append(f"Branch: {branch}")
@@ -1739,21 +1779,30 @@ def format_git_context_enhanced(context: dict[str, Any]) -> str:
 
         if status_parts:
             lines.append(f"Status: {', '.join(status_parts)}")
+            for label, paths in (("Staged", staged), ("Unstaged", unstaged), ("Untracked", untracked)):
+                if paths:
+                    lines.append(f"  {label}: {_format_path_list(paths)}")
         else:
             lines.append("Status: dirty")
 
-    # Stash count
+    # Stashes, with the newest few described
     stash_count = context.get("stash_count", 0)
     if stash_count > 0:
         lines.append(f"Stashes: {stash_count}")
+        for stash in context.get("stashes", [])[:GIT_MAX_STASHES_SHOWN]:
+            message = redact_sensitive_output(stash.get("message", ""))
+            if len(message) > GIT_MAX_STASH_MESSAGE_CHARS:
+                message = message[:GIT_MAX_STASH_MESSAGE_CHARS - 3] + "..."
+            lines.append(f"  - {_one_line(stash.get('ref', '?'))}: {_one_line(message)}")
 
     # Recent commits (show up to 3)
     recent_commits = context.get("recent_commits", [])
     if recent_commits:
         lines.append("Recent Commits:")
         for commit in recent_commits[:3]:
-            hash_val = commit.get("hash", "?")
-            msg = commit.get("message", "")
+            hash_val = _one_line(commit.get("hash", "?"))
+            # Messages go to the model (maybe a hosted one): hide secrets
+            msg = _one_line(redact_sensitive_output(commit.get("message", "")))
             # Truncate long messages
             if len(msg) > 50:
                 msg = msg[:47] + "..."
