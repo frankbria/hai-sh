@@ -1540,7 +1540,7 @@ configurable:
   run the piped text as a program; for the same reason `awk` and `sed`
   after a `|` may not take their program from stdin (`awk -f -`).
 - **Still blocked:** `||`, `;`, a background `&`, `|&`, a newline between
-  commands, `<`/`>` redirects, `$(...)` and backticks, `$'...'` quoting,
+  commands, `<`/`>` redirects, `$(...)`, backticks, `${...}`, `$'...'` quoting,
   and every command not on the allow-list (`mkdir`, `mv`, `tar`,
   `git checkout`, …). A `|` or `&&` after an unquoted `#` is part of a
   comment and doesn't split the chain.

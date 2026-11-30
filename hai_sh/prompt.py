@@ -443,6 +443,7 @@ def _detect_command_injection(command: str) -> tuple[bool, Optional[str]]:
         ("||", "command chaining with OR operator"),
         ("$(" , "command substitution with $(...)"),
         ("`", "command substitution with backticks"),
+        ("${", "parameter expansion with ${...}"),
         ("wget ", "network download (wget)"),
         ("curl http", "network request (curl http)"),
         ("curl -", "network request with curl flags"),

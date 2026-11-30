@@ -112,6 +112,9 @@ BLOCKED = [
     # only space and tab end a word in Bash; \r before # is part of the word
     ("echo hello\r# note && touch proof", "touch"),
     ("echo hello\f# note && touch proof", "touch"),
+    # ${...} can hide a # from the comment check; it is rejected outright
+    ("echo ${unset:- #} && touch proof", "${"),
+    ('echo "${HOME}" | wc', "${"),
 ]
 
 
