@@ -1538,7 +1538,8 @@ configurable:
   text (`grep -E 'WARN|ERROR' app.log` is one command). The dev tools above
   may start a chain but not follow a `|`, since `echo code | python3` would
   run the piped text as a program; for the same reason `awk` and `sed`
-  after a `|` may not take their program from stdin (`awk -f -`).
+  after a `|` may not load their program from a file (`awk -f -`,
+  `sed -f script.sed`); inline programs are fine.
 - **Still blocked:** `||`, `;`, a background `&`, `|&`, a newline between
   commands, `<`/`>` redirects, `$(...)`, backticks, `${...}`, `$'...'` quoting,
   and every command not on the allow-list (`mkdir`, `mv`, `tar`,

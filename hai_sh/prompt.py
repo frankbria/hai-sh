@@ -505,6 +505,31 @@ PIPE_FORBIDDEN_RECEIVERS = frozenset({
 PROGRAM_FILE_TOOLS = frozenset({"awk", "sed"})
 
 
+# Per tool: long-option prefixes and short-option letters that load program
+# text from a file, and short options whose argument is the rest of the word.
+_PROGRAM_FILE_OPTIONS = {
+    # gawk: -f/--file, -E/--exec, -i/--include, -l/--load
+    "awk": (("--f", "--e", "--i", "--l"), "fEil", "Fve"),
+    # GNU sed: -f/--file
+    "sed": (("--f",), "f", "eil"),
+}
+
+
+def _loads_program_file(tool: str, word: str) -> bool:
+    """True if ``word`` is an option that makes ``tool`` read a program file."""
+    long_prefixes, file_letters, arg_letters = _PROGRAM_FILE_OPTIONS[tool]
+    if word.startswith("--"):
+        return word.startswith(long_prefixes)
+    if not word.startswith("-") or word == "-":
+        return False
+    for letter in word[1:]:
+        if letter in file_letters:
+            return True
+        if letter in arg_letters:
+            return False  # the rest of the word is this option's argument
+    return False
+
+
 def split_command_chain(command: str) -> list[tuple[str, Optional[str]]]:
     """
     Split a command on its top-level ``|`` and ``&&`` operators.
@@ -689,16 +714,17 @@ def _validate_segment(segment: str, receives_pipe: bool = False) -> tuple[bool, 
             f"'{base_cmd}' may not read from a pipe: it could run piped input as a program"
         )
     if receives_pipe and base_cmd in PROGRAM_FILE_TOOLS:
-        # Check the words Bash passes, so '-' and \- count as -.
+        # After a pipe, awk/sed may not load a program from a file at all:
+        # the file could be stdin ('-', or something that becomes '-' only
+        # when Bash expands it). Inline programs are fine.
         try:
             words = shlex.split(segment)
         except ValueError:
             return False, f"'{base_cmd}' arguments could not be parsed"
-        for part in words[1:]:
-            if part == "-" or part.endswith("=-") or re.fullmatch(r"-[A-Za-z]+-", part):
-                return False, (
-                    f"'{base_cmd}' may not read its program from a pipe"
-                )
+        if any(_loads_program_file(base_cmd, word) for word in words[1:]):
+            return False, (
+                f"'{base_cmd}' after a pipe may not load its program from a file"
+            )
 
     return True, None
 

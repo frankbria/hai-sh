@@ -194,7 +194,8 @@ Not yet published to PyPI.
   (`grep -E 'WARN|ERROR' app.log`). `||`, `;`, redirects and write commands
   stay blocked, and so do a background `&`, `|&` and a newline between
   commands, which slipped past before. Dev tools (`python`, `node`, `pip`,
-  `uv`, …) may not follow a `|`. On the Nov 27 eval answers, gemma4:e2b's
+  `uv`, …) may not follow a `|`, and `awk`/`sed` after a `|` may not load a
+  program file. On the Nov 27 eval answers, gemma4:e2b's
   correct-but-blocked commands drop from 31 to 26.
 
 ### Fixed

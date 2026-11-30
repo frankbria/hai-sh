@@ -31,7 +31,14 @@ ALLOWED = [
     "echo hello # note | wc -c",
     "echo hello\t# note | wc -c",
     # awk/sed reading a program from a file is unchanged
-    "cat f | awk -f prog.awk",
+    "awk -f prog.awk data.txt",
+    # data operands and inline programs after a pipe are fine
+    "cat app.log | sed -n '1p' -",
+    "cat app.log | awk '{print $1}' -",
+    "cat f | awk -F, '{print $2}'",
+    "cat f | awk -Ff '{print $2}'",
+    "cat f | sed -e 's/a/b/' -e 's/c/d/'",
+    "cat f | sed -n -E 's/x/y/p'",
 ]
 
 
@@ -107,6 +114,14 @@ BLOCKED = [
     ('printf \'BEGIN{}\' | awk -f "-"', "program"),
     ("printf 'BEGIN{}' | awk '--file=-'", "program"),
     ("printf 'x' | sed -f \\-", "program"),
+    # no program file at all after a pipe: it might be stdin at run time
+    ("cat f | awk -f prog.awk", "program"),
+    ("cat f | awk -vx=1 -f prog.awk", "program"),
+    ("cat f | awk --fi=prog.awk", "program"),
+    ("cat f | awk -E prog.awk", "program"),
+    ("cat f | awk -i lib.awk '{print}'", "program"),
+    ("cat f | sed -nf script.sed", "program"),
+    ("cat f | sed --file script.sed", "program"),
     # a comment ends at a newline; what follows is a command
     ("echo ok # comment\ntouch proof && echo done", "newline"),
     # only space and tab end a word in Bash; \r before # is part of the word
