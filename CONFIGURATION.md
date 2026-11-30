@@ -1573,9 +1573,30 @@ typed. These rules are not configurable:
   `git status && git checkout main` don't. A `|` or `&` inside quotes is
   text (`grep -E 'WARN|ERROR' app.log` is one command). The dev tools above
   may start a chain but not follow a `|`, since `echo code | python3` would
-  run the piped text as a program; for the same reason `awk` and `sed`
-  after a `|` may not load their program from a file (`awk -f -`,
-  `sed -f script.sed`); inline programs are fine.
+  run the piped text as a program.
+- **awk, sed, find, sort and uniq may not run commands or write files**
+  through their own arguments. This applies to every command in a chain.
+  Rejected forms, each with a harmless form that passes:
+  - awk: `system()`, `getline`, `print`/`printf` with `>` or `|`, any `@`
+    (indirect calls, `@load`, `@include`), a program file (`-f`), and
+    options other than `-F`, `-v`, `-e`/`--source` and a few plain flags.
+    `awk '{print $1}' f` and `awk '/WARN|ERROR/' app.log` pass.
+  - sed: the `e` and `w`/`W` commands, the `e` and `w` flags of `s///`,
+    `-i`/`--in-place`, a script file (`-f`), and any script hai can't read
+    command by command (an unknown command, an unterminated `s`, a `\`
+    inside `[...]`). `sed 's/a/b/g' f`, `sed -n '1,5p' f` pass.
+  - find: `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint`,
+    `-fprint0`, `-fprintf`, `-fls`. `find . -name '*.py' -print` passes.
+  - sort: `-o`/`--output` and `--compress-program`. `sort -t, -k2 f` passes.
+  - uniq: a second file name (`uniq in out` writes `out`). `uniq -c f`
+    passes.
+  - For these five tools, `*`, `?`, `[`, `{` and `$` must be quoted: a glob
+    could expand to a file named `-delete`, `{-o,out}` to `-o out`, and
+    `uniq *.txt` to two files. `find . -name '*.py'` passes;
+    `find . -name *.py` asks.
+
+  These rules lean strict: a harmless script they can't read only costs
+  a prompt.
 - **Always asked about:** `||`, `;`, a background `&`, `|&`, a newline between
   commands, `<`/`>` redirects, `$(...)`, backticks, `${...}`, `$'...'` quoting,
   and every command not on the allow-list (`mkdir`, `mv`, `tar`,

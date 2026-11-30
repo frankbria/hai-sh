@@ -17,6 +17,7 @@ import shlex
 import threading
 import time
 from typing import Any, Optional, TYPE_CHECKING
+from hai_sh.tool_rules import CHECKED_TOOLS, check_tool_arguments, unquoted_expansion
 
 if TYPE_CHECKING:
     from hai_sh.memory import MemoryManager
@@ -724,6 +725,23 @@ def _validate_segment(segment: str, receives_pipe: bool = False) -> tuple[bool, 
         if any(_loads_program_file(base_cmd, word) for word in words[1:]):
             return False, (
                 f"'{base_cmd}' after a pipe may not load its program from a file"
+            )
+
+    # awk, sed, find, sort and uniq can run commands or write files through
+    # their own arguments (#128).
+    if base_cmd in CHECKED_TOOLS:
+        try:
+            words = shlex.split(segment)
+        except ValueError:
+            return False, f"'{base_cmd}' arguments could not be parsed"
+        why = check_tool_arguments(base_cmd, words)
+        if why:
+            return False, why
+        expanded = unquoted_expansion(segment)
+        if expanded:
+            return False, (
+                f"'{expanded}' outside quotes could expand into options or file "
+                f"names for {base_cmd}; quote it"
             )
 
     return True, None

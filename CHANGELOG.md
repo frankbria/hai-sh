@@ -217,6 +217,17 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **awk, sed, find, sort and uniq no longer pass the allow-list when they
+  can run commands or write files** (#128). The allow-list checked only the
+  first word, so `awk 'BEGIN{system("…")}'`, `sed '1e …'`, `sed -i`,
+  `sed 's/a/b/w out'`, `find . -delete`, `sort -o out f` and `uniq in out`
+  all passed (and ran with `--yes`). Now each of these forms fails it, so hai
+  shows why and asks first (#134). A program or script file (`awk -f`,
+  `sed -f`) and unquoted globs, braces or `$` for these tools also ask.
+  `awk` and `sed` stay on the allow-list; their everyday forms pass as
+  before. The rules are listed under "Command validation" in
+  CONFIGURATION.md.
+
 - **A command outside the allow-list always asks first, with the reason**
   (#134). The allow-list ran, but nothing used its result: such a command
   was shown with no warning, and `hai --yes` ran it without asking. Now hai

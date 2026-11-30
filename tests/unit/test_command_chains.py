@@ -30,8 +30,8 @@ ALLOWED = [
     # a comment is not run, so operators in it don't split
     "echo hello # note | wc -c",
     "echo hello\t# note | wc -c",
-    # awk/sed reading a program from a file is unchanged
-    "awk -f prog.awk data.txt",
+    # awk/sed with an inline program
+    "awk '{print $1}' data.txt",
     # data operands and inline programs after a pipe are fine
     "cat app.log | sed -n '1p' -",
     "cat app.log | awk '{print $1}' -",
@@ -114,6 +114,9 @@ BLOCKED = [
     ('printf \'BEGIN{}\' | awk -f "-"', "program"),
     ("printf 'BEGIN{}' | awk '--file=-'", "program"),
     ("printf 'x' | sed -f \\-", "program"),
+    # a program file can't be checked, piped or not (#128)
+    ("awk -f prog.awk data.txt", "file"),
+    ("sed -f script.sed data.txt", "file"),
     # no program file at all after a pipe: it might be stdin at run time
     ("cat f | awk -f prog.awk", "program"),
     ("cat f | awk -vx=1 -f prog.awk", "program"),
