@@ -1553,10 +1553,14 @@ ls -lad ~/.hai
 
 ### Command validation
 
-hai checks every suggested command before showing it. These rules are not
-configurable:
+hai checks every suggested command before showing it. The allow-list decides
+what may run **without asking**; it doesn't block anything. A command that
+fails it is still shown, with the reason above it ("Asking first, this
+command is outside the allow-list: …"), and runs only if you say yes, even
+with `hai --yes`. If you edit the command at the prompt, your text runs as
+typed. These rules are not configurable:
 
-- **Allow-list.** Only read-only commands are allowed: `ls`, `cat`, `head`,
+- **Allow-list.** Only read-only commands pass: `ls`, `cat`, `head`,
   `tail`, `less`, `more`, `file`, `stat`, `wc`, `grep`, `find`, `pwd`,
   `whoami`, `date`, `uptime`, `df`, `du`, `ps`, `top`, `free`, `awk`, `sed`,
   `cut`, `sort`, `uniq`, `tr`, `echo`, `printf`, the dev tools `python`,
@@ -1572,7 +1576,7 @@ configurable:
   run the piped text as a program; for the same reason `awk` and `sed`
   after a `|` may not load their program from a file (`awk -f -`,
   `sed -f script.sed`); inline programs are fine.
-- **Still blocked:** `||`, `;`, a background `&`, `|&`, a newline between
+- **Always asked about:** `||`, `;`, a background `&`, `|&`, a newline between
   commands, `<`/`>` redirects, `$(...)`, backticks, `${...}`, `$'...'` quoting,
   and every command not on the allow-list (`mkdir`, `mv`, `tar`,
   `git checkout`, …). A `|` or `&&` after an unquoted `#` is part of a
@@ -1584,6 +1588,7 @@ configurable:
 With `execution.auto_execute: true` (the default), a command runs without a
 prompt only when all of these hold; otherwise hai shows it and asks:
 
+0. **It passes the allow-list** (see Command validation above).
 1. **Confidence** is at least `execution.auto_execute_threshold` (default 85).
 2. **Every command is a pure reader**: `ls`, `cat`, `head`, `tail`, `wc`,
    `grep`, `stat`, `file`, `pwd`, `whoami`, `date`, `df`, `du`, `ps`, `echo`,
@@ -1599,8 +1604,9 @@ prompt only when all of these hold; otherwise hai shows it and asks:
 
 For a chain (`a | b`, `a && b`), every command must pass 2 and 3. When hai
 asks because of 2 or 3, it says why ("Asking first: 'my' doesn't exist").
-`require_confirmation: true` and `auto_execute: false` still always ask, and
-`hai --yes` still runs without asking.
+`require_confirmation: true` and `auto_execute: false` still always ask.
+`hai --yes` skips 1–3 and runs without asking, but never for a command that
+fails the allow-list: that one always asks.
 
 ---
 
