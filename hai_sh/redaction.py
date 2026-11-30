@@ -21,13 +21,31 @@ _NAME_END = r'["\']?\s*[:=]\s*'
 _QUOTED = r'''(?:"(?:[^"\\\n]|\\.){0,1024}"|'[^'\n]{0,1024}')'''
 _VALUE = r'(?:' + _QUOTED + r'|[^\s\n])+'
 
-# Patterns 4 and 6-9 in one pass, so the leftmost name wins: a name inside
-# another's quoted value ({"token": "... password=x"}) can't cut it short.
+# Patterns 4, 6-9 and 11 in one pass, so the leftmost name wins: a name
+# inside another's quoted value ({"token": "... password=x"},
+# DEPLOY_KEY="... password=x") can't cut that value short.
 _NAMED_VALUES = re.compile(
-    r'((aws_secret_access_key|password|token|secret|api[_-]?key)' + _NAME_END + r')'
-    + _VALUE,
+    # 4, 6-9: aws_secret_access_key, password, token, secret, api key (any case)
+    # The name may come after up to 64 word characters (MY_TOKEN=), so this
+    # branch starts as far left as branch 11 and wins over it: its value is
+    # the longer one.
+    # (tried only at the start of a word, so it costs one attempt per word).
+    r'(?P<named>(?:(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{1,64}?)?'
+    r'(?P<name>aws_secret_access_key|password|token|secret|api[_-]?key)'
+    + _NAME_END + r')' + _VALUE
+    # 11: NAME_KEY, NAME_SECRET, ... in upper case, with a quoted value or
+    # 20+ key-like characters. The name is bounded to 64 characters. Unbounded,
+    # a long uppercase run was rescanned to its end from every position (32 KB
+    # took ~11 s). The keyword must end where the run ends (it's followed by a
+    # space, quote, ':' or '='), so a longer name still matches at the same
+    # place with the same value; its first characters are just left as they are.
+    + r'|(?P<generic>(?-i:[A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD))'
+    + _NAME_END + r')(?:(?=["\'])' + _VALUE + r'|[a-zA-Z0-9+/=]{20,})',
     flags=re.IGNORECASE,
 )
+# Every _NAMED_VALUES match contains one of these (lower-cased); output
+# without any of them skips the pass.
+_NAMED_VALUE_WORDS = ("token", "secret", "key", "pass", "pwd")
 _NAMED_MARKERS = {
     "aws_secret_access_key": "***AWS_SECRET_REDACTED***",
     "password": "***PASSWORD_REDACTED***",
@@ -37,8 +55,10 @@ _NAMED_MARKERS = {
 
 
 def _named_value_marker(m: "re.Match[str]") -> str:
-    name = m.group(2).lower()
-    return m.group(1) + _NAMED_MARKERS.get(name, "***API_KEY_REDACTED***")
+    if m.group("named") is None:
+        return m.group("generic") + "***CREDENTIAL_REDACTED***"
+    name = m.group("name").lower()
+    return m.group("named") + _NAMED_MARKERS.get(name, "***API_KEY_REDACTED***")
 
 
 def redact_sensitive_output(output: str) -> str:
@@ -91,9 +111,12 @@ def redact_sensitive_output(output: str) -> str:
         redacted
     )
 
-    # Patterns 4 and 6-9: AWS secret access keys, passwords, tokens, secrets
-    # and API keys after '=' or ':' (one pass; see _NAMED_VALUES)
-    redacted = _NAMED_VALUES.sub(_named_value_marker, redacted)
+    # Patterns 4, 6-9 and 11: AWS secret access keys, passwords, tokens,
+    # secrets, API keys and NAME_KEY-style credentials after '=' or ':' (one
+    # pass; see _NAMED_VALUES)
+    lowered = redacted.lower()
+    if any(word in lowered for word in _NAMED_VALUE_WORDS):
+        redacted = _NAMED_VALUES.sub(_named_value_marker, redacted)
 
     # Pattern 5: JWT tokens
     redacted = re.sub(
@@ -107,19 +130,6 @@ def redact_sensitive_output(output: str) -> str:
         # Any PEM private key: RSA, EC, OPENSSH, DSA, ENCRYPTED (PKCS#8), plain
         r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----',
         '***SSH_PRIVATE_KEY_REDACTED***',
-        redacted
-    )
-
-    # Pattern 11: Generic long alphanumeric strings (likely keys/tokens)
-    # Only redact if they appear after common key indicators
-    redacted = re.sub(
-        # The name is bounded to 64 characters. Unbounded, a long uppercase
-        # run was rescanned to its end from every position (32 KB took ~11 s).
-        # The keyword must end where the run ends (it's followed by a space,
-        # ':' or '='), so a longer name still matches at the same place with
-        # the same value; its first characters are just left as they are.
-        r'([A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)' + _NAME_END + r')((?=["\'])' + _VALUE + r'|[a-zA-Z0-9+/=]{20,})',
-        r'\1***CREDENTIAL_REDACTED***',
         redacted
     )
 

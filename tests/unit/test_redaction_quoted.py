@@ -155,3 +155,50 @@ def test_named_credential_concatenated_quoted_value(text):
     out = redact_sensitive_output(text)
     _hidden(out, "first part", "private-tail")
     assert out.endswith(" rest")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text",
+    [
+        'DEPLOY_KEY="first private-tail password=x" rest',
+        '{"password": "first private-tail DEPLOY_KEY=\'x\'"} rest',
+        'token="first private-tail API_SECRET=' + LONG + '" rest',
+    ],
+)
+def test_one_named_value_inside_another_does_not_cut_it_short(text):
+    out = redact_sensitive_output(text)
+    _hidden(out, "first", "private-tail")
+    assert out.endswith(" rest")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text",
+    [
+        "MY_TOKEN=" + LONG + "-private-tail rest",
+        "MY_API_KEY=" + LONG + "%private-tail rest",
+        'MY_SECRET=' + LONG + '"private tail" rest',
+    ],
+)
+def test_generic_name_value_is_never_shorter_than_the_named_patterns(text):
+    out = redact_sensitive_output(text)
+    _hidden(out, LONG, "private")
+    assert out.endswith(" rest")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "blob",
+    ["A" * 32_000 + "KEY", "A" * 32_000 + "_TOKEN x", ("a" * 63 + "_") * 500 + "password", "MY_TOKEN" * 6000],
+)
+def test_long_runs_with_a_name_in_them_stay_fast(blob):
+    """The pre-check doesn't hide the regex here: each blob contains a name.
+    (Same bound as test_long_uppercase_run_is_redacted_in_linear_time; these
+    take ~5-100 ms locally, as on main, against seconds when quadratic.)"""
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        redact_sensitive_output(blob)
+        best = min(best, time.perf_counter() - t0)
+    assert best < 0.5
