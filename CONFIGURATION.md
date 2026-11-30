@@ -1577,10 +1577,13 @@ typed. These rules are not configurable:
 - **awk, sed, find, sort and uniq may not run commands or write files**
   through their own arguments. This applies to every command in a chain.
   Rejected forms, each with a harmless form that passes:
-  - awk: `system()`, `getline`, `print`/`printf` with `>` or `|`, any `@`
-    (indirect calls, `@load`, `@include`), a program file (`-f`), and
-    options other than `-F`, `-v`, `-e`/`--source` and a few plain flags.
-    `awk '{print $1}' f` and `awk '/WARN|ERROR/' app.log` pass.
+  - awk: `system`, `getline` or `@` anywhere in the program (indirect calls,
+    `@load`, `@include`), a `>` or `|` anywhere after a `print`/`printf`, a
+    program file (`-f`), and options other than `-F`, `-v`, `-e`/`--source`
+    and a few plain flags. The program text is checked as written, strings
+    and regexes included, so `awk '{print "a > b"}'` also asks.
+    `awk '{print $1}' f`, `awk '$3 > 100 {print $1}' f` and
+    `awk '/WARN|ERROR/' app.log` pass.
   - sed: the `e` and `w`/`W` commands, the `e` and `w` flags of `s///`,
     `-i`/`--in-place`, a script file (`-f`), and any script hai can't read
     command by command (an unknown command, an unterminated `s`, a `\`

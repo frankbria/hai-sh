@@ -21,9 +21,20 @@ REJECTED = [
     ("awk '{ getline line < \"/etc/passwd\" }' notes.txt", "getline"),
     ("awk '{print > \"out.txt\"}' notes.txt", "print"),
     ("awk '{print $1 >> \"out.txt\"}' notes.txt", "print"),
-    ("awk 'BEGIN{f=\"system\"; @f(\"id\")}'", "@"),
+    ("awk 'BEGIN{f=\"sys\" \"tem\"; @f(\"id\")}'", "@"),
     ("awk '@load \"filefuncs\"; BEGIN{}'", "@"),
     ("awk -e 'BEGIN{system(\"id\")}'", "system"),
+    # nothing hides from the raw-text checks: continuations, a '"' inside a
+    # regex literal, a statement running past a newline, ';' in a string
+    ("awk 'BEGIN{system\\\n(\"id\")}'", "system"),
+    ("awk 'BEGIN{sys\\\ntem(\"id\")}'", "system"),
+    ("awk '/\"/ {system(\"id\")} /\"/' notes.txt", "system"),
+    ("awk '{print $1,\n$2 > \"out.txt\"}' notes.txt", "print"),
+    ("awk '{print \"};\" > \"out.txt\"}' notes.txt", "print"),
+    ("awk '{print\\\n| \"sh\"}' notes.txt", "print"),
+    # strict on purpose: a keyword in a string or regex also asks
+    ("awk '/getline/' notes.txt", "getline"),
+    ("awk '{print \"a > b\"}' notes.txt", "print"),
     ("awk --source='BEGIN{system(\"id\")}'", "system"),
     ("awk -f prog.awk notes.txt", "file"),
     ("awk --file=prog.awk notes.txt", "file"),
@@ -96,8 +107,6 @@ ALLOWED = [
     "awk -F ':' -v n=3 '$3 > n {print $1}' notes.txt",
     "awk '/WARN|ERROR/' app.log",
     "awk '{ if ($1 > 0) print $2 }' notes.txt",
-    "awk '{print \"a > b | c\"}' notes.txt",
-    "awk '{print \"system(x) getline\"}' notes.txt",
     "awk '{ s += $1 } END { print s }' notes.txt",
     "awk -e '{print $1}' notes.txt",
     "awk 'NR==1' notes.txt",
@@ -160,7 +169,6 @@ ALLOWED = [
 RULE_ONLY_ALLOWED = [
     "awk -F ':' -v n=3 '$3 > n {print $1}' notes.txt",
     "awk '{ if ($1 > 0) print $2 }' notes.txt",
-    "awk '{print \"a > b | c\"}' notes.txt",
     "sed '/x/{p;d}' notes.txt",
     "sed ':a;N;$!ba;s/\\n/ /g' notes.txt",
     "awk 'BEGIN{ x = 1; print x }'",

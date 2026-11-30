@@ -85,21 +85,28 @@ _AWK_LONG_VALUE = ("field-separator", "assign", "source")
 _AWK_SHORT_FLAGS = "bcPrS"
 _AWK_FILE_MSG = "awk may not load its program from a file (-f): hai can't check what it does"
 
-_AWK_STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"')
+# These run on the raw program text. Telling strings from regex literals
+# and division needs awk's full lexer (a '"' inside /.../ isn't a string),
+# so nothing is blanked out first: a keyword inside a string or regex also
+# asks, but nothing can hide from the check.
 _AWK_RULES = (
-    (re.compile(r"\bsystem\s*\("), "awk's system() runs a shell command"),
+    (re.compile(r"\bsystem\b"), "awk's system() runs a shell command"),
     (re.compile(r"\bgetline\b"), "awk's getline can run a command or read other files"),
     (re.compile(r"@"), "awk's @ (indirect calls, @load, @include) can run other code"),
-    (re.compile(r"\bprintf?\b[^;{}\n]*[|>]"),
-     "awk's print or printf with > or | writes a file or runs a command"),
 )
+_AWK_PRINT = re.compile(r"\bprintf?\b")
 
 
 def _awk_program_problem(program: str) -> Optional[str]:
-    code = _AWK_STRING.sub('""', program)
+    code = program.replace("\\\n", "")  # awk line continuations
     for pattern, why in _AWK_RULES:
         if pattern.search(code):
             return why
+    # A statement can run on past a newline (after ',', '&&', ...), and ';'
+    # or '}' may sit in a string, so any '>' or '|' after a print counts.
+    first_print = _AWK_PRINT.search(code)
+    if first_print and re.search(r"[|>]", code[first_print.end():]):
+        return "awk's print or printf followed by > or | may write a file or run a command"
     return None
 
 
