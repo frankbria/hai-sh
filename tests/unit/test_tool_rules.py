@@ -101,7 +101,19 @@ REJECTED = [
     # POSIXLY_CORRECT: options stop at the first file name, so -c is a file
     ("uniq in.txt -c", "output"),
     # BSD sed's -l takes no value: the -i after it is still seen
-    ("sed -l -i '' s/a/b/ notes.txt", "in place"),
+    ("sed -l -i '' s/a/b/ notes.txt", "-l"),
+    # GNU's -l eats "-e", so the positional script is what runs
+    ("sed 'e id' -l -e p notes.txt", "-l"),
+    ("sed -l -n p notes.txt", "-l"),
+    # POSIXLY_CORRECT: options stop at the first operand, so a later -e is
+    # a file name and the first operand is the script
+    ("sed 'e id' notes.txt -e p", "'e'"),
+    ("sed 'w out.txt' notes.txt -e p", "'w'"),
+    # a long option's value is the next word, even "--"
+    ("sort --temporary-directory -- -o out.txt notes.txt", "-o"),
+    ("sort --temp -- -o out.txt notes.txt", "-o"),
+    ("sort --bogus notes.txt", "recognised"),
+    ("sort --c notes.txt", "recognised"),
 ]
 
 ALLOWED = [
@@ -158,6 +170,9 @@ ALLOWED = [
     "sort -t, -k2 data.csv",
     "sort -u notes.txt",
     "sort -- -o",
+    "sort --key 2 --field-separator , notes.txt",
+    "sort --reverse --numeric-sort notes.txt",
+    "sed -e 's/a/b/' notes.txt -n",
     # uniq
     "uniq notes.txt",
     "uniq -c notes.txt",
@@ -166,7 +181,6 @@ ALLOWED = [
     "uniq -",
     "uniq -c -f 1 notes.txt",
     "sed -l 80 -n p notes.txt",
-    "sed -l -n p notes.txt",
     "uniq",
 ]
 

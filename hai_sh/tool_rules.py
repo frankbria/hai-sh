@@ -180,10 +180,12 @@ _SED_FILE = "sed may not load its script from a file (-f): hai can't check what 
 
 
 def _check_sed(args: list[str]) -> Optional[str]:
-    # GNU sed takes options anywhere before "--".
+    # GNU sed takes options anywhere before "--" -- unless POSIXLY_CORRECT
+    # is set, when they stop at the first operand. So when an operand comes
+    # before any -e, it may be the script and is checked as one too.
     scripts: list[str] = []
     operands: list[str] = []
-    from_option = False
+    expression_first = False
     i = 0
     while i < len(args):
         word = args[i]
@@ -206,7 +208,7 @@ def _check_sed(args: list[str]) -> Optional[str]:
                     return f"sed option '{word}' needs a value"
                 if opt == "expression":
                     scripts.append(value)
-                    from_option = True
+                    expression_first = expression_first or not operands
         elif word.startswith("-") and word != "-":
             for j, letter in enumerate(word[1:], 1):
                 if letter == "i":
@@ -214,25 +216,26 @@ def _check_sed(args: list[str]) -> Optional[str]:
                 if letter == "f":
                     return _SED_FILE
                 if letter == "l" and not word[j + 1:]:
-                    # GNU sed's -l takes a number; BSD sed's -l takes none,
-                    # so the next word is the value only if it is a number.
+                    # GNU sed's -l takes the next word whatever it is; BSD
+                    # sed's -l takes none. Only a number reads the same way.
                     if i + 1 < len(args) and args[i + 1].isdigit():
                         i += 1
-                    break
+                        break
+                    return "sed -l without a number reads differently in GNU and BSD sed"
                 if letter in "el":
                     value, i = _take_value(args, i, word[j + 1:])
                     if value is None:
                         return f"sed option '-{letter}' needs a value"
                     if letter == "e":
                         scripts.append(value)
-                        from_option = True
+                        expression_first = expression_first or not operands
                     break
                 if letter not in _SED_SHORT_FLAGS:
                     return f"sed option '-{letter}' isn't recognised"
         else:
             operands.append(word)
         i += 1
-    if not from_option and operands:
+    if operands and not expression_first:
         scripts.append(operands[0])
     for script in scripts:
         why = _sed_script_problem(script)
@@ -461,6 +464,24 @@ def _check_find(args: list[str]) -> Optional[str]:
 
 # ---------------------------------------------------------------- sort
 
+# GNU sort's long options; those in _SORT_LONG_VALUE take the next word as
+# their value when written without '='.
+_SORT_LONG = (
+    "ignore-leading-blanks", "dictionary-order", "ignore-case",
+    "general-numeric-sort", "ignore-nonprinting", "month-sort",
+    "human-numeric-sort", "numeric-sort", "random-sort", "random-source",
+    "reverse", "sort", "version-sort", "batch-size", "check",
+    "compress-program", "debug", "files0-from", "key", "merge", "output",
+    "stable", "buffer-size", "field-separator", "temporary-directory",
+    "unique", "zero-terminated", "parallel",
+)
+_SORT_LONG_VALUE = (
+    "random-source", "sort", "batch-size", "compress-program", "files0-from",
+    "key", "output", "buffer-size", "field-separator", "temporary-directory",
+    "parallel",
+)
+
+
 def _check_sort(args: list[str]) -> Optional[str]:
     i = 0
     while i < len(args):
@@ -468,11 +489,16 @@ def _check_sort(args: list[str]) -> Optional[str]:
         if word == "--":
             break
         if word.startswith("--"):
-            name, _ = _long(word)
-            if name and "output".startswith(name):
+            name, value = _long(word)
+            opt = _resolve(name, _SORT_LONG)
+            if opt is None:
+                return f"sort option '{word}' isn't recognised"
+            if opt == "output":
                 return "sort --output writes a file"
-            if name and "compress-program".startswith(name):
+            if opt == "compress-program":
                 return "sort --compress-program runs a program"
+            if opt in _SORT_LONG_VALUE and value is None:
+                i += 1  # the value is the next word, even "--"
         elif word.startswith("-") and word != "-":
             for j, letter in enumerate(word[1:], 1):
                 if letter == "o":

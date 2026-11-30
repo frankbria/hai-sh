@@ -1587,10 +1587,14 @@ typed. These rules are not configurable:
   - sed: the `e` and `w`/`W` commands, the `e` and `w` flags of `s///`,
     `-i`/`--in-place`, a script file (`-f`), and any script hai can't read
     command by command (an unknown command, an unterminated `s`, a `\`
-    inside `[...]`). `sed 's/a/b/g' f`, `sed -n '1,5p' f` pass.
+    inside `[...]`), and `-l` without a number (GNU and BSD sed read it
+    differently). When a file name comes before any `-e`, it is checked as
+    a script too, since with `POSIXLY_CORRECT` sed stops reading options
+    there. `sed 's/a/b/g' f`, `sed -n '1,5p' f` pass.
   - find: `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint`,
     `-fprint0`, `-fprintf`, `-fls`. `find . -name '*.py' -print` passes.
-  - sort: `-o`/`--output` and `--compress-program`. `sort -t, -k2 f` passes.
+  - sort: `-o`/`--output`, `--compress-program`, and long options it
+    doesn't know. `sort -t, -k2 f` passes.
   - uniq: a second file name (`uniq in out` writes `out`); any word after
     the first file name counts, since with `POSIXLY_CORRECT` `uniq in -c`
     writes a file named `-c`. `uniq -c f` passes.
