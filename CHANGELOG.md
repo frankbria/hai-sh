@@ -209,6 +209,15 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **Quoted secrets and JSON keys are fully redacted** (#106).
+  `PASSWORD="correct horse battery staple"` used to keep everything after
+  the first space, and `{"password": "…"}` wasn't redacted at all (the
+  closing quote of the key sat before the `:`). The password, token, secret,
+  API key, `aws_secret_access_key` and `NAME_KEY=` patterns now accept a
+  closing quote after the name and a single- or double-quoted value (one
+  line, up to 1024 characters; `\"` escapes allowed). Unquoted values are
+  redacted as before.
+
 - **Redaction no longer slows down on output full of `postgres://` or
   `mongodb://`** (#102). With no usable `@` after them, those two patterns
   rescanned the rest of the output from every prefix: 55 KB took ~120 ms,

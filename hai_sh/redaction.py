@@ -8,6 +8,19 @@ information from leaking through command outputs.
 import re
 from typing import Optional
 
+# For the named-value patterns (password=..., "token": ..., #106):
+# - the name may be followed by a closing quote, as in a JSON key
+#   ("password": ...) or a quoted YAML/dict key;
+# - the value is a quoted string (double quotes may hold \" escapes), up to
+#   1024 characters on one line, or else everything up to the first
+#   whitespace. The bound keeps a line full of unterminated quotes linear.
+_NAME_END = r'["\']?\s*[:=]\s*'
+_VALUE = (
+    r'(?:"(?:[^"\\\n]|\\.){0,1024}"'
+    r"|'[^'\n]{0,1024}'"
+    r'|[^\s\n]+)'
+)
+
 
 def redact_sensitive_output(output: str) -> str:
     """
@@ -61,7 +74,7 @@ def redact_sensitive_output(output: str) -> str:
 
     # Pattern 4: AWS Secret Access Keys (after equals sign or colon)
     redacted = re.sub(
-        r'(aws_secret_access_key\s*[:=]\s*)[^\s\n]+',
+        r'(aws_secret_access_key' + _NAME_END + ')' + _VALUE,
         r'\1***AWS_SECRET_REDACTED***',
         redacted,
         flags=re.IGNORECASE
@@ -76,7 +89,7 @@ def redact_sensitive_output(output: str) -> str:
 
     # Pattern 6: Generic password patterns
     redacted = re.sub(
-        r'(password\s*[:=]\s*)[^\s\n]+',
+        r'(password' + _NAME_END + ')' + _VALUE,
         r'\1***PASSWORD_REDACTED***',
         redacted,
         flags=re.IGNORECASE
@@ -84,7 +97,7 @@ def redact_sensitive_output(output: str) -> str:
 
     # Pattern 7: Generic token patterns
     redacted = re.sub(
-        r'(token\s*[:=]\s*)[^\s\n]+',
+        r'(token' + _NAME_END + ')' + _VALUE,
         r'\1***TOKEN_REDACTED***',
         redacted,
         flags=re.IGNORECASE
@@ -92,7 +105,7 @@ def redact_sensitive_output(output: str) -> str:
 
     # Pattern 8: Generic secret patterns
     redacted = re.sub(
-        r'(secret\s*[:=]\s*)[^\s\n]+',
+        r'(secret' + _NAME_END + ')' + _VALUE,
         r'\1***SECRET_REDACTED***',
         redacted,
         flags=re.IGNORECASE
@@ -100,7 +113,7 @@ def redact_sensitive_output(output: str) -> str:
 
     # Pattern 9: Generic API key patterns
     redacted = re.sub(
-        r'(api[_-]?key\s*[:=]\s*)[^\s\n]+',
+        r'(api[_-]?key' + _NAME_END + ')' + _VALUE,
         r'\1***API_KEY_REDACTED***',
         redacted,
         flags=re.IGNORECASE
@@ -122,7 +135,7 @@ def redact_sensitive_output(output: str) -> str:
         # The keyword must end where the run ends (it's followed by a space,
         # ':' or '='), so a longer name still matches at the same place with
         # the same value; its first characters are just left as they are.
-        r'([A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)\s*[:=]\s*)([a-zA-Z0-9+/=]{20,})',
+        r'([A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)' + _NAME_END + r'["\']?)([a-zA-Z0-9+/=]{20,})',
         r'\1***CREDENTIAL_REDACTED***',
         redacted
     )

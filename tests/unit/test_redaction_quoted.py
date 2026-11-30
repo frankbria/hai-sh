@@ -1,0 +1,100 @@
+"""
+#106: quoted values with spaces, and JSON keys, in the named-value patterns
+(password, token, secret, api key, aws_secret_access_key, NAME_KEY=...).
+"""
+
+import time
+
+import pytest
+
+from hai_sh.redaction import redact_sensitive_output
+
+# Fake values built at runtime so secret scanners don't flag literals.
+PHRASE = " ".join(["correct", "horse", "battery", "staple"])
+LONG = "abcdefghij" + "klmnopqrst" + "uvwxyz0123"
+
+
+def _hidden(out, *pieces):
+    for piece in pieces:
+        assert piece not in out, out
+    assert "REDACTED" in out, out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["PASSWORD", "password", "db_token", "client_secret", "api_key", "API-KEY"])
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_quoted_value_with_spaces_is_fully_hidden(name, quote):
+    out = redact_sensitive_output(f"{name}={quote}{PHRASE}{quote} next")
+    _hidden(out, "horse", "battery", "staple")
+    assert out.endswith(" next")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("sep", [":", ": ", " : ", "="])
+@pytest.mark.parametrize("name", ["password", "token", "secret", "api_key", "apiKey"])
+def test_json_key_is_redacted(name, sep):
+    out = redact_sensitive_output('{"' + name + '"' + sep + '"' + PHRASE + '", "user": "bob"}')
+    _hidden(out, "correct", "horse", "staple")
+    assert '"user": "bob"' in out
+
+
+@pytest.mark.unit
+def test_single_quoted_key_and_yaml_style():
+    _hidden(redact_sensitive_output("{'password': '" + PHRASE + "'}"), "horse")
+    _hidden(redact_sensitive_output("password: '" + PHRASE + "'"), "horse")
+
+
+@pytest.mark.unit
+def test_escaped_quote_inside_json_value():
+    value = 'pa\\"ss ' + PHRASE
+    out = redact_sensitive_output('{"password": "' + value + '"}')
+    _hidden(out, "horse", "staple")
+
+
+@pytest.mark.unit
+def test_aws_secret_quoted_and_json():
+    _hidden(redact_sensitive_output('aws_secret_access_key = "' + PHRASE + '"'), "horse")
+    _hidden(redact_sensitive_output('{"aws_secret_access_key": "' + PHRASE + '"}'), "horse")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"PRIVATE_KEY": "' + LONG + '"}',
+        'DEPLOY_KEY="' + LONG + '"',
+        "SIGNING_KEY='" + LONG + "'",
+    ],
+)
+def test_named_credential_quoted_or_json(text):
+    _hidden(redact_sensitive_output(text), LONG)
+
+
+@pytest.mark.unit
+def test_unquoted_values_unchanged():
+    """The unquoted form still stops at whitespace, as before."""
+    assert redact_sensitive_output("password=hunter2 rest") == "password=***PASSWORD_REDACTED*** rest"
+
+
+@pytest.mark.unit
+def test_unterminated_quote_falls_back_to_first_word():
+    out = redact_sensitive_output('password="correct horse')
+    assert "correct" not in out
+    assert "REDACTED" in out
+
+
+@pytest.mark.unit
+def test_quoted_value_does_not_run_past_the_line():
+    out = redact_sensitive_output('password="abc\nnext line" stays')
+    assert "next line" in out
+
+
+@pytest.mark.unit
+def test_many_unterminated_quotes_on_one_line_are_fast():
+    text = 'password="' * 6000
+    best = float("inf")
+    for _ in range(5):
+        t0 = time.perf_counter()
+        redact_sensitive_output(text)
+        best = min(best, time.perf_counter() - t0)
+    assert best < 0.25
