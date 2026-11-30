@@ -135,18 +135,10 @@ def redact_sensitive_output(output: str) -> str:
     )
 
     # Pattern 13: MongoDB connection strings
-    redacted = re.sub(
-        r'mongodb(\+srv)?://[^@]+@[^\s\n]+',
-        r'mongodb://***USER:PASS_REDACTED***@***HOST_REDACTED***',
-        redacted
-    )
+    redacted = _redact_connection_strings(redacted, "mongodb")
 
     # Pattern 14: PostgreSQL connection strings
-    redacted = re.sub(
-        r'postgres(ql)?://[^@]+@[^\s\n]+',
-        r'postgresql://***USER:PASS_REDACTED***@***HOST_REDACTED***',
-        redacted
-    )
+    redacted = _redact_connection_strings(redacted, "postgres")
 
     # Pattern 18: other Authorization header credentials (Basic is just
     # base64 of user:password)
@@ -185,6 +177,51 @@ def redact_sensitive_output(output: str) -> str:
     )
 
     return redacted
+
+
+# Patterns 13 and 14 redact what ``re.sub(r'<scheme>://[^@]+@[^\s\n]+', ...)``
+# would: from the scheme to the first '@' after it, if at least one character
+# comes before that '@' and a non-space follows it, then on to the next
+# whitespace. As a plain regex that rescans to the end of the text from every
+# scheme when no usable '@' follows, which is quadratic (#102), so the '@' is
+# found once with str.find and every scheme before it is skipped together.
+_CONNECTION_STRINGS = {
+    "mongodb": (
+        re.compile(r'mongodb(?:\+srv)?://'),
+        'mongodb://***USER:PASS_REDACTED***@***HOST_REDACTED***',
+    ),
+    "postgres": (
+        re.compile(r'postgres(?:ql)?://'),
+        'postgresql://***USER:PASS_REDACTED***@***HOST_REDACTED***',
+    ),
+}
+_HOST_PART = re.compile(r'[^\s\n]+')
+
+
+def _redact_connection_strings(text: str, kind: str) -> str:
+    """Redact ``kind`` connection strings in linear time (see above)."""
+    scheme, replacement = _CONNECTION_STRINGS[kind]
+    parts = []
+    copied = 0  # text[:copied] is already in parts
+    search_from = 0
+    while True:
+        m = scheme.search(text, search_from)
+        if not m:
+            break
+        at = text.find('@', m.end())
+        if at == -1:
+            break  # no '@' anywhere after: no later scheme can match either
+        host = _HOST_PART.match(text, at + 1)
+        if at == m.end() or not host:
+            # Every scheme before this '@' would stop at it and fail the
+            # same way ('://@', or '@' followed by whitespace or the end).
+            search_from = at + 1
+            continue
+        parts.append(text[copied:m.start()])
+        parts.append(replacement)
+        copied = search_from = host.end()
+    parts.append(text[copied:])
+    return ''.join(parts)
 
 
 def should_redact_output(config: Optional[dict] = None) -> bool:
