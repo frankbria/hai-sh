@@ -10,18 +10,23 @@ from hai_sh.prompt import collect_context, run_collectors
 
 @pytest.mark.unit
 def test_collectors_run_in_parallel():
+    # Check that the collectors overlap rather than timing the whole run: a
+    # stalled CI runner once took 0.47 s against a 0.45 s bound.
+    spans = {}
+
     def slow(name):
         def run():
+            started = time.perf_counter()
             time.sleep(0.2)
+            spans[name] = (started, time.perf_counter())
             return name
         return run
 
-    start = time.perf_counter()
     results, report = run_collectors({"a": slow("A"), "b": slow("B"), "c": slow("C")}, timeout=2.0)
-    elapsed = time.perf_counter() - start
     assert results == {"a": "A", "b": "B", "c": "C"}
-    assert elapsed < 0.45
     assert report == {"timed_out": [], "failed": [], "mode": "parallel"}
+    # Every collector started before any of them finished.
+    assert max(s for s, _ in spans.values()) < min(e for _, e in spans.values())
 
 
 @pytest.mark.unit

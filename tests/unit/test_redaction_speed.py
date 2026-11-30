@@ -111,9 +111,31 @@ def test_prefix_heavy_output_is_fast(text):
 
 @pytest.mark.unit
 @pytest.mark.parametrize("text", PREFIX_HEAVY, ids=IDS)
-def test_prefix_heavy_output_costs_like_plain_text(text):
-    """The whole redactor on prefix-heavy output costs about what it costs on
-    plain text of the same size (the other patterns take a few ms on 55 KB on
-    their own, so this is relative rather than a fixed bound)."""
-    plain = _best_ms(redact_sensitive_output, "x" * len(text))
-    assert _best_ms(redact_sensitive_output, text) < 2 * plain + 5
+def test_whole_redactor_on_prefix_heavy_output_is_fast(text):
+    """The whole redactor: the quadratic patterns took 100-900 ms on these
+    inputs; now a few ms (10 ms on a slow macOS CI runner). A bound relative
+    to plain text broke once plain text got faster, so this one is fixed and
+    generous."""
+    assert _best_ms(redact_sensitive_output, text) < 50
+
+
+PEM_ORIGINAL = r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----"
+PEM_PIECES = [
+    "-----BEGIN ", "-----END ", "RSA ", "EC ", "OPENSSH ", "PRIVATE ", "KEY-----", "PRIVATE KEY-----",
+    "\n", " ", "x", "MIIE", "-----", "rsa ",
+]
+
+
+@pytest.mark.unit
+def test_pem_redaction_same_as_original_pattern():
+    rng = random.Random(106)
+    texts = [
+        "",
+        "-----BEGIN RSA PRIVATE " + "KEY-----\nMIIE\n-----END RSA PRIVATE " + "KEY-----",
+        "-----BEGIN PRIVATE " + "KEY-----\n" * 3,
+        "a -----BEGIN EC PRIVATE " + "KEY-----x-----END PRIVATE " + "KEY----- b",
+    ]
+    texts += ["".join(rng.choice(PEM_PIECES) for _ in range(rng.randint(0, 30))) for _ in range(3000)]
+    for text in texts:
+        expected = re.sub(PEM_ORIGINAL, "***SSH_PRIVATE_KEY_REDACTED***", text)
+        assert redaction._redact_pem_blocks(text) == expected, repr(text)

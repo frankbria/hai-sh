@@ -72,8 +72,10 @@ def test_memory_operations_are_under_20ms(tmp_path, monkeypatch):
     warm.load_all()
     warm.update_memory("q", "ls", "out", True)
     warm.save_all()
+    # Best of five: a stalled macOS py3.9 runner once took 20.3 ms on all
+    # three passes of an earlier best-of-three.
     best = 1e9
-    for i in range(3):
+    for i in range(5):
         start = time.perf_counter()
         manager = MemoryManager()
         manager.load_all()
