@@ -11,15 +11,34 @@ from typing import Optional
 # For the named-value patterns (password=..., "token": ..., #106):
 # - the name may be followed by a closing quote, as in a JSON key
 #   ("password": ...) or a quoted YAML/dict key;
-# - the value is a quoted string (double quotes may hold \" escapes), up to
-#   1024 characters on one line, or else everything up to the first
-#   whitespace. The bound keeps a line full of unterminated quotes linear.
+# - the value runs like a shell word: quoted pieces (double quotes may hold
+#   \" escapes; each piece one line, at most 1024 characters) and other
+#   non-space characters, until whitespace outside a quoted piece. So
+#   PASSWORD="first"second is one value, and the value is never shorter
+#   than the old first-word form ([^\s]+). The bound keeps a line full of
+#   unterminated quotes linear.
 _NAME_END = r'["\']?\s*[:=]\s*'
-_VALUE = (
-    r'(?:"(?:[^"\\\n]|\\.){0,1024}"'
-    r"|'[^'\n]{0,1024}'"
-    r'|[^\s\n]+)'
+_QUOTED = r'''(?:"(?:[^"\\\n]|\\.){0,1024}"|'[^'\n]{0,1024}')'''
+_VALUE = r'(?:' + _QUOTED + r'|[^\s\n])+'
+
+# Patterns 4 and 6-9 in one pass, so the leftmost name wins: a name inside
+# another's quoted value ({"token": "... password=x"}) can't cut it short.
+_NAMED_VALUES = re.compile(
+    r'((aws_secret_access_key|password|token|secret|api[_-]?key)' + _NAME_END + r')'
+    + _VALUE,
+    flags=re.IGNORECASE,
 )
+_NAMED_MARKERS = {
+    "aws_secret_access_key": "***AWS_SECRET_REDACTED***",
+    "password": "***PASSWORD_REDACTED***",
+    "token": "***TOKEN_REDACTED***",
+    "secret": "***SECRET_REDACTED***",
+}
+
+
+def _named_value_marker(m: "re.Match[str]") -> str:
+    name = m.group(2).lower()
+    return m.group(1) + _NAMED_MARKERS.get(name, "***API_KEY_REDACTED***")
 
 
 def redact_sensitive_output(output: str) -> str:
@@ -72,51 +91,15 @@ def redact_sensitive_output(output: str) -> str:
         redacted
     )
 
-    # Pattern 4: AWS Secret Access Keys (after equals sign or colon)
-    redacted = re.sub(
-        r'(aws_secret_access_key' + _NAME_END + ')' + _VALUE,
-        r'\1***AWS_SECRET_REDACTED***',
-        redacted,
-        flags=re.IGNORECASE
-    )
+    # Patterns 4 and 6-9: AWS secret access keys, passwords, tokens, secrets
+    # and API keys after '=' or ':' (one pass; see _NAMED_VALUES)
+    redacted = _NAMED_VALUES.sub(_named_value_marker, redacted)
 
     # Pattern 5: JWT tokens
     redacted = re.sub(
         r'eyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+',
         '***JWT_TOKEN_REDACTED***',
         redacted
-    )
-
-    # Pattern 6: Generic password patterns
-    redacted = re.sub(
-        r'(password' + _NAME_END + ')' + _VALUE,
-        r'\1***PASSWORD_REDACTED***',
-        redacted,
-        flags=re.IGNORECASE
-    )
-
-    # Pattern 7: Generic token patterns
-    redacted = re.sub(
-        r'(token' + _NAME_END + ')' + _VALUE,
-        r'\1***TOKEN_REDACTED***',
-        redacted,
-        flags=re.IGNORECASE
-    )
-
-    # Pattern 8: Generic secret patterns
-    redacted = re.sub(
-        r'(secret' + _NAME_END + ')' + _VALUE,
-        r'\1***SECRET_REDACTED***',
-        redacted,
-        flags=re.IGNORECASE
-    )
-
-    # Pattern 9: Generic API key patterns
-    redacted = re.sub(
-        r'(api[_-]?key' + _NAME_END + ')' + _VALUE,
-        r'\1***API_KEY_REDACTED***',
-        redacted,
-        flags=re.IGNORECASE
     )
 
     # Pattern 10: SSH private keys
@@ -135,7 +118,7 @@ def redact_sensitive_output(output: str) -> str:
         # The keyword must end where the run ends (it's followed by a space,
         # ':' or '='), so a longer name still matches at the same place with
         # the same value; its first characters are just left as they are.
-        r'([A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)' + _NAME_END + r'["\']?)([a-zA-Z0-9+/=]{20,})',
+        r'([A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)' + _NAME_END + r')(' + _QUOTED + r'|["\']?[a-zA-Z0-9+/=]{20,})',
         r'\1***CREDENTIAL_REDACTED***',
         redacted
     )

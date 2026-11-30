@@ -98,3 +98,49 @@ def test_many_unterminated_quotes_on_one_line_are_fast():
         redact_sensitive_output(text)
         best = min(best, time.perf_counter() - t0)
     assert best < 0.25
+
+
+# --- review round 1 on #132 ---------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text, hidden",
+    [
+        ('PASSWORD="first"second rest', ["first", "second"]),
+        ("PASSWORD='it'\"'\"'s horse' rest", ["horse"]),
+        ('PASSWORD=abc"def ghi"jkl rest', ["abc", "def", "ghi", "jkl"]),
+        ('token="a b"\'c d\' rest', ["a b", "c d"]),
+    ],
+)
+def test_concatenated_quoted_segments_are_one_value(text, hidden):
+    out = redact_sensitive_output(text)
+    _hidden(out, *hidden)
+    assert out.endswith(" rest")
+
+
+@pytest.mark.unit
+def test_never_shorter_than_the_old_first_word_redaction():
+    # An unterminated quote mid-word: the old pattern hid the whole word.
+    out = redact_sensitive_output('password="first"sec"ond rest')
+    _hidden(out, "first", "sec", "ond")
+    assert out.endswith(" rest")
+
+
+@pytest.mark.unit
+def test_name_inside_another_quoted_value_does_not_break_it():
+    out = redact_sensitive_output('{"token":"first secret-tail password=abc"}')
+    _hidden(out, "first", "secret-tail", "abc")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text",
+    [
+        'DEPLOY_KEY="abcdefghijklmnopqrst private-tail"',
+        "DEPLOY_KEY='short private-tail'",
+        '{"SIGNING_KEY": "short private-tail"}',
+    ],
+)
+def test_named_credential_quoted_value_with_spaces(text):
+    _hidden(redact_sensitive_output(text), "private-tail", "short")
