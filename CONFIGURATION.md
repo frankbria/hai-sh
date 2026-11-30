@@ -1542,8 +1542,8 @@ configurable:
 - **Still blocked:** `||`, `;`, a background `&`, `|&`, a newline between
   commands, `<`/`>` redirects, `$(...)` and backticks, `$'...'` quoting,
   and every command not on the allow-list (`mkdir`, `mv`, `tar`,
-  `git checkout`, …). Text after an unquoted `#` is a comment and isn't
-  checked, since Bash doesn't run it.
+  `git checkout`, …). A `|` or `&&` after an unquoted `#` is part of a
+  comment and doesn't split the chain.
 
 ---
 

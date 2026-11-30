@@ -102,6 +102,12 @@ BLOCKED = [
     ("printf 'BEGIN{}' | awk --file -", "program"),
     ("printf 's/x/y/' | sed -f -", "program"),
     ("printf 'x' | sed --file=-", "program"),
+    ("printf 'BEGIN{}' | awk -f '-'", "program"),
+    ('printf \'BEGIN{}\' | awk -f "-"', "program"),
+    ("printf 'BEGIN{}' | awk '--file=-'", "program"),
+    ("printf 'x' | sed -f \\-", "program"),
+    # a comment ends at a newline; what follows is a command
+    ("echo ok # comment\ntouch proof && echo done", "newline"),
 ]
 
 

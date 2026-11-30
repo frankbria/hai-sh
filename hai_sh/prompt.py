@@ -13,6 +13,7 @@ Also includes smart context injection with:
 import json
 import os
 import re
+import shlex
 import threading
 import time
 from typing import Any, Optional, TYPE_CHECKING
@@ -570,7 +571,10 @@ def split_command_chain(command: str) -> list[tuple[str, Optional[str]]]:
             # model them, reject it so the quote state can't drift from Bash's.
             raise ValueError("$'...' and $\"...\" quoting is not allowed")
         if ch == "#" and (not buf or buf[-1].isspace()):
-            # A comment: Bash runs nothing after it (newlines are rejected).
+            # A comment runs to the end of the line; a newline after it
+            # starts another command.
+            if "\n" in command[i:]:
+                raise ValueError("A newline runs a second command and is not allowed")
             break
         if ch in ("'", '"'):
             quote = ch
@@ -684,7 +688,12 @@ def _validate_segment(segment: str, receives_pipe: bool = False) -> tuple[bool, 
             f"'{base_cmd}' may not read from a pipe: it could run piped input as a program"
         )
     if receives_pipe and base_cmd in PROGRAM_FILE_TOOLS:
-        for part in cmd_parts[1:]:
+        # Check the words Bash passes, so '-' and \- count as -.
+        try:
+            words = shlex.split(segment)
+        except ValueError:
+            return False, f"'{base_cmd}' arguments could not be parsed"
+        for part in words[1:]:
             if part == "-" or part.endswith("=-") or re.fullmatch(r"-[A-Za-z]+-", part):
                 return False, (
                     f"'{base_cmd}' may not read its program from a pipe"
