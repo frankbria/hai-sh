@@ -1170,6 +1170,15 @@ def main():
             auto_exec = False
         else:
             auto_exec = should_auto_execute(confidence, config)
+            if auto_exec:
+                # Confidence alone isn't enough (#126): only pure readers
+                # whose files exist run without asking.
+                from hai_sh.autorun import auto_run_check
+
+                runnable, why = auto_run_check(command)
+                if not runnable:
+                    print(f"\n{gum.warn('Asking first: ' + why)}")
+                    auto_exec = False
 
         # Check for dangerous commands — override auto-execute to require confirmation
         if auto_exec and is_dangerous_command(command):

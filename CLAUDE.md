@@ -76,6 +76,7 @@ The codebase follows a modular architecture with clear separation of concerns:
 hai_sh/
 ├── __main__.py          # CLI entry point (argparse)
 ├── app_mode.py          # Application mode detection & routing
+├── autorun.py           # Whether a command may run without asking (pure readers, files exist)
 ├── config.py            # YAML config loading & validation (Pydantic schemas)
 ├── context.py           # Context gathering (cwd, git state, env vars)
 ├── executor.py          # Command execution (subprocess, pipelines)
@@ -237,6 +238,8 @@ hai-sh implements **defense-in-depth** security with multiple protection layers:
 1. **Injection Detection** - Blocks 18 injection patterns (`;`, `||`, `$()`, `${`, `wget`, etc.)
 2. **Allow-List (Primary)** - Only explicitly approved commands can execute. `|` and `&&` are allowed when every command in the chain passes the allow-list on its own (`split_command_chain` in prompt.py; decision on #93). `||`, `;`, background `&`, `|&`, newlines, redirects and write commands stay blocked; dev tools (python, node, pip, uv…) may not follow a `|`
 3. **Blacklist (Defense-in-Depth)** - Dangerous operation detection
+
+Auto-run (`autorun.auto_run_check`, #126): beyond the confidence threshold, a command runs without asking only if every command in the chain is a pure reader and every file it names exists.
 
 ### Data Protection
 - **Sensitive Variable Filtering** - 40+ patterns (API_KEY, SECRET, TOKEN, AWS_, OPENAI, etc.)

@@ -367,7 +367,7 @@ def test_main_with_query():
             with patch('hai_sh.__main__.load_config', return_value=mock_config):
                 with patch('hai_sh.__main__.get_available_provider', return_value=mock_fallback_result):
                     with patch('hai_sh.__main__.generate_with_retry', return_value=mock_response):
-                        with patch('hai_sh.__main__.get_user_confirmation', return_value=True):
+                        with patch('hai_sh.__main__.get_user_confirmation', return_value=('execute', 'find . -type f -size +100M')):
                             with patch('hai_sh.__main__.execute_command', return_value=mock_result):
                                 with patch('sys.stdout', new_callable=io.StringIO) as mock_stdout:
                                     exit_code = main()

@@ -198,6 +198,15 @@ Not yet published to PyPI.
   program file. On the Nov 27 eval answers, gemma4:e2b's
   correct-but-blocked commands drop from 31 to 26.
 
+- **Auto-run needs more than the model's confidence** (#126). A command now
+  runs without asking only when, on top of `auto_execute_threshold`, every
+  command in it is a pure reader (`ls`, `cat`, `wc`, `grep`, read-only `git`,
+  …) and every file it names exists. `wc -l my notes.txt` (quotes dropped by
+  the model) now asks instead of running at 95%; `sed -i`, `pip install`,
+  `find -delete`, `git fetch` and other allow-listed writers always ask, and
+  hai says why it's asking. `require_confirmation`, `auto_execute: false` and
+  `--yes` work as before.
+
 ### Fixed
 
 - **Session memory is kept for follow-ups** (found by #54's integration

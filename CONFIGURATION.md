@@ -26,6 +26,7 @@ Complete guide for configuring hai-sh to work with your preferred LLM provider a
   - [Provider Fallback Chain Configuration](#provider-fallback-chain-configuration)
 - [Security Best Practices](#security-best-practices)
   - [Command validation](#command-validation)
+  - [When hai runs a command without asking](#when-hai-runs-a-command-without-asking)
 - [Configuration Validation](#configuration-validation)
 - [Troubleshooting](#troubleshooting)
 
@@ -1545,6 +1546,30 @@ configurable:
   and every command not on the allow-list (`mkdir`, `mv`, `tar`,
   `git checkout`, …). A `|` or `&&` after an unquoted `#` is part of a
   comment and doesn't split the chain.
+
+
+### When hai runs a command without asking
+
+With `execution.auto_execute: true` (the default), a command runs without a
+prompt only when all of these hold; otherwise hai shows it and asks:
+
+1. **Confidence** is at least `execution.auto_execute_threshold` (default 85).
+2. **Every command is a pure reader**: `ls`, `cat`, `head`, `tail`, `wc`,
+   `grep`, `stat`, `file`, `pwd`, `whoami`, `date`, `df`, `du`, `ps`, `echo`,
+   `printf`, or `git status`/`diff`/`log`/`show`/`rev-parse`, `git branch`
+   and `git remote` when only listing. Allow-listed tools that can write or
+   run code (`sed`, `awk`, `find`, `sort`, `uniq`, `python`, `pip`, `npm`,
+   `uv`, `git fetch`, `git config`, `date -s`, `git diff --output`, …)
+   always ask.
+3. **Every file it names exists** in the current directory (globs must match
+   something). `wc -l my notes.txt` asks when there's no `my` and no
+   `notes.txt`; `wc -l "my notes.txt"` runs. A name that uses a variable
+   (`$HOME/x`) asks.
+
+For a chain (`a | b`, `a && b`), every command must pass 2 and 3. When hai
+asks because of 2 or 3, it says why ("Asking first: 'my' doesn't exist").
+`require_confirmation: true` and `auto_execute: false` still always ask, and
+`hai --yes` still runs without asking.
 
 ---
 
