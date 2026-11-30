@@ -842,6 +842,19 @@ DANGEROUS_COMMAND_PATTERNS = [
 ]
 
 
+def _context_for_provider(context: dict, config: dict, provider_name: str) -> tuple:
+    """
+    The context and system prompt to send to ``provider_name``: without shell
+    history if that provider may not get it (see prompt.history_allowed_for).
+    For a provider chosen after the context was collected.
+    """
+    from hai_sh.prompt import history_allowed_for
+
+    if "shell_history" in context and not history_allowed_for({**config, "provider": provider_name}):
+        context = {k: v for k, v in context.items() if k != "shell_history"}
+    return context, build_system_prompt(context)
+
+
 def is_dangerous_command(command: str) -> bool:
     """Check if a command matches known dangerous patterns."""
     cmd_lower = command.lower()
@@ -1101,6 +1114,9 @@ def main():
                 if choice is None:
                     return 1
                 provider, provider_name = choice
+                # The flow can switch to a cloud provider; the context was
+                # collected for Ollama (#107).
+                context, system_prompt = _context_for_provider(context, config, provider_name)
                 response = generate(provider)
         except OllamaModelNotFoundError as e:
             handle_provider_error(

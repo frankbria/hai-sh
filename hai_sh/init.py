@@ -96,6 +96,7 @@ models:
 # See CONFIGURATION.md ("Context Settings") for every option.
 context:
   include_history: true
+  include_history_for_cloud: false  # history to OpenAI/Anthropic too (Ollama always gets it)
   history_length: 10              # recent shell commands (0-100)
   include_env_vars: true
   include_git_state: true

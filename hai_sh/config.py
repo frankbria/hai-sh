@@ -62,6 +62,7 @@ DEFAULT_CONFIG = {
     },
     "context": {
         "include_history": True,
+        "include_history_for_cloud": False,
         "history_length": 10,
         "history_summary_window": 100,
         "summary_top": 5,

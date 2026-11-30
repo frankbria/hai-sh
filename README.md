@@ -607,6 +607,9 @@ context:
   include_env_vars: false   # Don't send environment
 ```
 
+With OpenAI or Anthropic, shell history isn't sent unless you opt in with
+`context.include_history_for_cloud: true`.
+
 ## 🧪 Testing
 
 hai includes comprehensive test coverage:
