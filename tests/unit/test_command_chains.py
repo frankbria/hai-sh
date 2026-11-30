@@ -1,0 +1,154 @@
+"""
+Tests for pipes and && in validate_command (#93).
+
+Policy (Frank, 2026-11-29): `|` and `&&` are allowed when every command in
+the chain passes the allow-list on its own. `||`, `;`, redirects and write
+commands stay blocked.
+"""
+
+import pytest
+
+from hai_sh.prompt import split_command_chain, validate_command
+
+
+# --- newly allowed forms -----------------------------------------------------
+
+ALLOWED = [
+    "ls | grep x",
+    "ps aux | grep python",
+    "ps aux --sort=-%mem | head -n 6",
+    "awk '{print $1}' access.log | sort -u | wc -l",
+    "cat data.csv | tr '[:lower:]' '[:upper:]'",
+    "git status && git log -1",
+    "git status && git diff | head -20",
+    "ls -la && pwd",
+    # a quoted | is a regex, not a pipe
+    "grep -E 'WARN|ERROR' app.log",
+    'grep "a|b" notes.txt | wc -l',
+    # a quoted & is just text
+    'echo "fish & chips"',
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command", ALLOWED)
+def test_chain_allowed(command):
+    ok, why = validate_command(command)
+    assert ok, why
+    assert why is None
+
+
+# --- dangerous variants of the newly allowed forms ----------------------------
+
+BLOCKED = [
+    # a segment that fails the allow-list blocks the whole chain
+    ("ls | xargs rm", "xargs"),
+    ("ls | sh", "'sh'"),
+    ("ls | bash", "'bash'"),
+    ("git status && mkdir x", "mkdir"),
+    ("mkdir x && ls", "mkdir"),
+    ("git status && git checkout main", "checkout"),
+    ("git status && git push origin main", "push"),
+    ("ls && rm -rf build", "rm"),
+    ("cat f | tee out.txt", "tee"),
+    ("ls | python3 -c 'print(1)'", "-c"),
+    # interpreters must not read a program from a pipe
+    ("echo 'import os' | python3", "pipe"),
+    ("printf 'x' | python", "pipe"),
+    ("cat script.js | node", "pipe"),
+    ("echo x | uv run python", "pipe"),
+    ("echo x | poetry run python", "pipe"),
+    ("echo x | pip install -r /dev/stdin", None),
+    # still-blocked operators
+    ("ls || rm -rf x", "OR"),
+    ("ls ; mkdir x", "semicolon"),
+    ("ls | grep x; mkdir y", "semicolon"),
+    ("ls | grep x > out.txt", "redirection"),
+    ("ls && echo x >> notes.txt", "redirection"),
+    ("cat < f | wc -l", "redirection"),
+    ("ls | grep $(whoami)", "substitution"),
+    ("ls | grep `whoami`", "substitution"),
+    # background operator and |& are chaining too
+    ("ls & mkdir x", "background"),
+    ("ls & ls", "background"),
+    ("ls |& grep x", "|&"),
+    # a newline runs a second command
+    ("ls\nmkdir x", "newline"),
+    ("ls | grep x\nmkdir y", "newline"),
+    # malformed chains
+    ("ls |", "empty"),
+    ("| ls", "empty"),
+    ("&& ls", "empty"),
+    ("ls && ", "empty"),
+    ("ls | | wc", "empty"),
+    ("ls &&& ls", None),
+    ("grep 'unterminated | ls", "quote"),
+    # injection inside a later segment
+    ("ls | grep x && bash -c 'id'", "bash"),
+    ("ls && eval ls", "evaluation"),
+    ("cat f | grep x /etc/hosts", "/etc/"),
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command,reason", BLOCKED)
+def test_chain_blocked(command, reason):
+    ok, why = validate_command(command)
+    assert not ok, f"{command!r} should be blocked"
+    assert why
+    if reason:
+        assert reason.lower() in why.lower(), why
+
+
+@pytest.mark.unit
+def test_single_command_messages_unchanged():
+    """Errors for single commands read as before."""
+    assert validate_command("mkdir x")[1].startswith("Command 'mkdir' is not in the allow-list")
+    assert "Git subcommand 'checkout'" in validate_command("git checkout main")[1]
+    assert "redirection" in validate_command("echo hi > f")[1]
+
+
+@pytest.mark.unit
+def test_segment_error_names_the_segment():
+    ok, why = validate_command("git status && mkdir x")
+    assert not ok
+    assert "mkdir x" in why
+
+
+# --- split_command_chain ------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_split_single():
+    assert split_command_chain("ls -la") == [("ls -la", None)]
+
+
+@pytest.mark.unit
+def test_split_pipe_and_and():
+    assert split_command_chain("ps aux | grep py && git status") == [
+        ("ps aux", None),
+        ("grep py", "|"),
+        ("git status", "&&"),
+    ]
+
+
+@pytest.mark.unit
+def test_split_ignores_quoted_operators():
+    assert split_command_chain("grep -E 'a|b' f && echo \"x && y\"") == [
+        ("grep -E 'a|b' f", None),
+        ('echo "x && y"', "&&"),
+    ]
+
+
+@pytest.mark.unit
+def test_split_backslash_escaped_pipe_is_text():
+    assert split_command_chain(r"grep a\|b f") == [(r"grep a\|b f", None)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command", ["ls & ls", "ls |& wc", "ls\nls", "echo 'x", 'echo "x', "ls || ls", "ls |"]
+)
+def test_split_rejects(command):
+    with pytest.raises(ValueError):
+        split_command_chain(command)

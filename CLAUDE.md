@@ -183,7 +183,7 @@ System prompt includes:
 
 ### Command Execution
 - Uses subprocess.run() with configurable timeout
-- Supports pipelines (&&, ||, |)
+- Runs pipelines through the shell; the validator allows only `|` and `&&` (see Security Architecture)
 - Interactive mode for commands requiring stdin
 - Shell syntax validation before execution
 
@@ -234,8 +234,8 @@ Add new providers in three steps:
 hai-sh implements **defense-in-depth** security with multiple protection layers:
 
 ### Command Validation (3 Layers)
-1. **Injection Detection** - Blocks 18 injection patterns (`;`, `&&`, `$()`, `wget`, etc.)
-2. **Allow-List (Primary)** - Only explicitly approved commands can execute
+1. **Injection Detection** - Blocks 17 injection patterns (`;`, `||`, `$()`, `wget`, etc.)
+2. **Allow-List (Primary)** - Only explicitly approved commands can execute. `|` and `&&` are allowed when every command in the chain passes the allow-list on its own (`split_command_chain` in prompt.py; decision on #93). `||`, `;`, background `&`, `|&`, newlines, redirects and write commands stay blocked; dev tools (python, node, pip, uv…) may not follow a `|`
 3. **Blacklist (Defense-in-Depth)** - Dangerous operation detection
 
 ### Data Protection

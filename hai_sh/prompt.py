@@ -426,6 +426,10 @@ def _detect_command_injection(command: str) -> tuple[bool, Optional[str]]:
     """
     Detect command injection patterns in the command string.
 
+    ``|`` and ``&&`` are not listed here: they are allowed when every command
+    in the chain passes the allow-list on its own (#93), which
+    ``_validate_command_allowlist`` checks segment by segment.
+
     Args:
         command: Command to check for injection attempts
 
@@ -435,7 +439,6 @@ def _detect_command_injection(command: str) -> tuple[bool, Optional[str]]:
     # Command injection patterns
     injection_patterns = [
         (";", "command chaining with semicolon"),
-        ("&&", "command chaining with AND operator"),
         ("||", "command chaining with OR operator"),
         ("$(" , "command substitution with $(...)"),
         ("`", "command substitution with backticks"),
@@ -461,12 +464,153 @@ def _detect_command_injection(command: str) -> tuple[bool, Optional[str]]:
     return True, None
 
 
+# Allow-list of safe commands (read-only operations). Every command in a
+# pipe or && chain must be one of these.
+SAFE_COMMANDS = frozenset({
+    # File viewing
+    "ls", "cat", "head", "tail", "less", "more",
+    "file", "stat", "wc", "grep", "find",
+
+    # Git (validated separately)
+    "git",
+
+    # System info (read-only)
+    "pwd", "whoami", "date", "uptime",
+    "df", "du", "ps", "top", "free",
+
+    # Text processing (safe operations)
+    "awk", "sed", "cut", "sort", "uniq", "tr",
+    "echo", "printf",
+
+    # Development tools (read-only)
+    "python", "python3", "node", "npm", "pytest",
+    "pip", "uv", "poetry",
+})
+
+SAFE_GIT_SUBCOMMANDS = (
+    "status", "diff", "log", "show", "branch",
+    "rev-parse", "config", "remote", "fetch",
+)
+
+# Tools that can run a program they read on stdin (``echo code | python3``,
+# ``... | uv run python``). They may start a chain but never sit after a pipe.
+PIPE_FORBIDDEN_RECEIVERS = frozenset({
+    "python", "python3", "node", "npm", "pytest", "pip", "uv", "poetry",
+})
+
+
+def split_command_chain(command: str) -> list[tuple[str, Optional[str]]]:
+    """
+    Split a command on its top-level ``|`` and ``&&`` operators.
+
+    Operators inside single or double quotes, or escaped with a backslash,
+    are text and do not split (``grep -E 'a|b' f`` is one command).
+
+    Args:
+        command: The command line to split
+
+    Returns:
+        list of (segment, operator) pairs, where operator is the one that
+        precedes the segment (None for the first, ``"|"`` or ``"&&"``).
+
+    Raises:
+        ValueError: for anything other than a plain ``|``/``&&`` chain: an
+            unquoted ``||``, ``|&``, background ``&`` or newline, an
+            unterminated quote, or an empty segment.
+
+    Example:
+        >>> split_command_chain("ps aux | grep py && git status")
+        [('ps aux', None), ('grep py', '|'), ('git status', '&&')]
+    """
+    segments: list[tuple[str, Optional[str]]] = []
+    buf: list[str] = []
+    pending_op: Optional[str] = None
+    quote: Optional[str] = None
+    i, n = 0, len(command)
+
+    def push(next_op: str) -> None:
+        nonlocal pending_op
+        segment = "".join(buf).strip()
+        if not segment:
+            raise ValueError(f"Empty command in chain next to '{next_op}'")
+        segments.append((segment, pending_op))
+        buf.clear()
+        pending_op = next_op
+
+    while i < n:
+        ch = command[i]
+        if quote == "'":
+            buf.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "\\" and i + 1 < n:
+                buf.append(command[i:i + 2])
+                i += 2
+                continue
+            buf.append(ch)
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        if ch == "\\":
+            if command[i + 1:i + 2] == "\n":
+                raise ValueError("A newline runs a second command and is not allowed")
+            buf.append(command[i:i + 2])
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "\n":
+            raise ValueError("A newline runs a second command and is not allowed")
+        if ch == "|":
+            nxt = command[i + 1:i + 2]
+            if nxt == "|":
+                raise ValueError("Command injection detected: command chaining with OR operator")
+            if nxt == "&":
+                raise ValueError("The |& operator is not allowed")
+            push("|")
+            i += 1
+            continue
+        if ch == "&":
+            if command[i + 1:i + 2] == "&":
+                push("&&")
+                i += 2
+                continue
+            if buf and buf[-1] in (">", "<"):
+                # Part of a redirect such as 2>&1; the redirect check rejects it.
+                buf.append(ch)
+                i += 1
+                continue
+            raise ValueError(
+                "The background operator & runs a second command and is not allowed"
+            )
+        buf.append(ch)
+        i += 1
+
+    if quote:
+        raise ValueError(f"Unterminated {quote} quote")
+    segment = "".join(buf).strip()
+    if not segment:
+        if pending_op is None:
+            raise ValueError("Empty command")
+        raise ValueError(f"Empty command in chain after '{pending_op}'")
+    segments.append((segment, pending_op))
+    return segments
+
+
 def _validate_command_allowlist(command: str) -> tuple[bool, Optional[str]]:
     """
     Validate command against allow-list of safe operations.
 
     This is the primary security control. Only explicitly allowed
-    commands can be executed.
+    commands can be executed. A command may be a chain joined by ``|`` or
+    ``&&``; every command in the chain must pass on its own (#93).
 
     Args:
         command: Command to validate
@@ -474,34 +618,32 @@ def _validate_command_allowlist(command: str) -> tuple[bool, Optional[str]]:
     Returns:
         tuple: (is_safe, error_message)
     """
-    # Extract base command (first word)
-    cmd_parts = command.split()
+    try:
+        chain = split_command_chain(command)
+    except ValueError as e:
+        return False, str(e)
+
+    for segment, op in chain:
+        ok, why = _validate_segment(segment, receives_pipe=(op == "|"))
+        if not ok:
+            if len(chain) > 1:
+                return False, f"'{segment}': {why}"
+            return False, why
+
+    # Check for output redirection (even in safe commands)
+    if ">" in command or "<" in command:
+        return False, "Output/input redirection is not allowed"
+
+    return True, None
+
+
+def _validate_segment(segment: str, receives_pipe: bool = False) -> tuple[bool, Optional[str]]:
+    """Check one command of a chain against the allow-list."""
+    cmd_parts = segment.split()
     if not cmd_parts:
         return False, "Empty command"
 
     base_cmd = cmd_parts[0]
-
-    # Allow-list of safe commands (read-only operations)
-    SAFE_COMMANDS = {
-        # File viewing
-        "ls", "cat", "head", "tail", "less", "more",
-        "file", "stat", "wc", "grep", "find",
-
-        # Git (validated separately)
-        "git",
-
-        # System info (read-only)
-        "pwd", "whoami", "date", "uptime",
-        "df", "du", "ps", "top", "free",
-
-        # Text processing (safe operations)
-        "awk", "sed", "cut", "sort", "uniq", "tr",
-        "echo", "printf",
-
-        # Development tools (read-only)
-        "python", "python3", "node", "npm", "pytest",
-        "pip", "uv", "poetry",
-    }
 
     if base_cmd not in SAFE_COMMANDS:
         return False, (
@@ -515,15 +657,10 @@ def _validate_command_allowlist(command: str) -> tuple[bool, Optional[str]]:
             return False, "Git command requires a subcommand"
 
         git_subcmd = cmd_parts[1]
-        safe_git_cmds = [
-            "status", "diff", "log", "show", "branch",
-            "rev-parse", "config", "remote", "fetch",
-        ]
-
-        if git_subcmd not in safe_git_cmds:
+        if git_subcmd not in SAFE_GIT_SUBCOMMANDS:
             return False, (
                 f"Git subcommand '{git_subcmd}' is not allowed. "
-                f"Only read-only git operations are permitted: {', '.join(safe_git_cmds)}"
+                f"Only read-only git operations are permitted: {', '.join(SAFE_GIT_SUBCOMMANDS)}"
             )
 
     # Special validation for Python/Node (no -c flag for code execution)
@@ -531,13 +668,10 @@ def _validate_command_allowlist(command: str) -> tuple[bool, Optional[str]]:
         if "-c" in cmd_parts:
             return False, f"{base_cmd} with -c flag (code execution) is not allowed"
 
-    # Check for output redirection (even in safe commands)
-    if ">" in command or "<" in command:
-        return False, "Output/input redirection is not allowed"
-
-    # Check for pipe (even between safe commands, can be used for chaining)
-    if "|" in command:
-        return False, "Pipe operator is not allowed (prevents command chaining)"
+    if receives_pipe and base_cmd in PIPE_FORBIDDEN_RECEIVERS:
+        return False, (
+            f"'{base_cmd}' may not read from a pipe: it could run piped input as a program"
+        )
 
     return True, None
 
