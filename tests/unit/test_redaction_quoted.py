@@ -245,3 +245,19 @@ def test_unicode_case_variants_still_go_through_the_named_pass():
     # re.IGNORECASE matches the long s (U+017F) against 's'.
     out = redact_sensitive_output("ſecret=example")
     _hidden(out, "example")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text, hidden",
+    [
+        ("token=expired,password: hunter2", ["expired", "hunter2"]),
+        ("password=abc&token=" + LONG + " x", ["abc", LONG]),
+        ("secret=a;api_key: b c", ["a;", " b "]),
+        ('{"password":"example","user":"bob","token": "sensitive value"}', ["example", "sensitive value"]),
+    ],
+)
+def test_each_named_value_in_a_run_is_hidden(text, hidden):
+    out = redact_sensitive_output(text)
+    for piece in hidden:
+        assert piece not in out, out

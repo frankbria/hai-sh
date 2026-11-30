@@ -19,12 +19,13 @@ from typing import Optional
 #   unterminated quotes linear.
 _NAME_END = r'["\']?\s*[:=]\s*'
 _QUOTED = r'''(?:"(?:[^"\\\n]|\\.){0,1024}"|'[^'\n]{0,1024}')'''
-# ...but it stops before ', "token":' and the like, so a credential key
-# after a value gets its own redaction instead of being swallowed.
+# ...but it stops before ', "token":', '&password=' and the like, so the
+# next credential name after a value gets its own redaction instead of being
+# swallowed with its value left out.
 _NEXT_KEY = (
-    r',\s*["\'][A-Za-z0-9_-]{0,64}?'
+    r'[,;&|]\s*["\']?[A-Za-z0-9_-]{0,64}?'
     r'(?:aws_secret_access_key|password|passwd|pwd|token|secret|api[_-]?key|key)'
-    r'["\']\s*[:=]'
+    r'["\']?\s*[:=]'
 )
 _VALUE = r'(?:' + _QUOTED + r'|(?!' + _NEXT_KEY + r')[^\s\n])+'
 
