@@ -209,6 +209,11 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **Redaction no longer slows down on output full of `postgres://` or
+  `mongodb://`** (#102). With no usable `@` after them, those two patterns
+  rescanned the rest of the output from every prefix: 55 KB took ~120 ms,
+  now under 1 ms for those patterns. What gets redacted is unchanged.
+
 - **The docs no longer say `@hai` works on Enter** (#125). README.md,
   USAGE.md, INSTALL.md, `hai --help` and the message `hai-install-shell`
   prints now say what the bash/zsh scripts do: `@hai` is an optional prefix
