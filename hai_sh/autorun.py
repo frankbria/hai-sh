@@ -149,7 +149,7 @@ def _check_segment(segment: str, cwd: str) -> tuple[bool, Optional[str]]:
                 # It could expand to one of the writing options below.
                 return False, f"'{a}' depends on a variable, so hai can't check what '{base}' will do"
     for option in _WRITING_OPTIONS.get(base, ()):
-        if any(a == option or a.startswith(option + "=") for a in args):
+        if any(_names_option(a, option) for a in args):
             return False, f"'{base} {option}' changes something, so hai asks first"
         if not option.startswith("--") and _in_short_cluster(base, args, option[1]):
             return False, f"'{base} {option}' changes something, so hai asks first"
@@ -160,6 +160,15 @@ def _check_segment(segment: str, cwd: str) -> tuple[bool, Optional[str]]:
     elif base == "grep" and not pattern_given:
         operands = operands[1:]  # the first operand is the pattern
     return _check_exist(option_files + operands, cwd, _unquoted_words(segment))
+
+
+def _names_option(arg: str, option: str) -> bool:
+    """True if ``arg`` is ``option``, or for a long option any abbreviation
+    of it GNU getopt accepts (``--se=x`` for ``--set``)."""
+    name = arg.partition("=")[0] if arg.startswith("--") else arg
+    if not option.startswith("--"):
+        return name == option
+    return len(name) > 2 and option.startswith(name)
 
 
 def _check_git(args: list[str], cwd: str, unquoted: set[str]) -> tuple[bool, Optional[str]]:

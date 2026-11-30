@@ -68,6 +68,9 @@ RUNS = [
     "date -ud tomorrow",
     "grep -- -x app.log",
     "grep -ie error app.log",
+    "grep -m 1 ERROR app.log",
+    "date --date=tomorrow",
+    "date --utc",
     "grep -f app.log README",
     "grep --file=app.log README",
     "grep --regexp ERROR app.log",
@@ -152,6 +155,10 @@ ASKS = [
     ("date $OPT", "$OPT"),
     ('date "$OPT"', "$OPT"),
     ("file $X README", "$X"),
+    # GNU long options can be abbreviated
+    ("date --se=2020-01-01", "date"),
+    ("date --s 2020-01-01", "date"),
+    ("file --comp -m magic", "file"),
     # one non-reader segment makes the chain ask
     ("ps aux | sort -o out.txt", "sort"),
     ("git status && git fetch", "fetch"),
