@@ -215,20 +215,23 @@ def _check_sed(args: list[str]) -> Optional[str]:
                     return _SED_IN_PLACE
                 if letter == "f":
                     return _SED_FILE
-                if letter == "l" and not word[j + 1:]:
-                    # GNU sed's -l takes the next word whatever it is; BSD
-                    # sed's -l takes none. Only a number reads the same way.
-                    if i + 1 < len(args) and args[i + 1].isdigit():
+                if letter == "l":
+                    # GNU sed's -l takes the rest of the word or the next word
+                    # whatever it is; BSD sed's -l takes none ("-li" is -l -i
+                    # there). Only a number reads the same way in both.
+                    attached = word[j + 1:]
+                    if attached.isdigit():
+                        break
+                    if not attached and i + 1 < len(args) and args[i + 1].isdigit():
                         i += 1
                         break
                     return "sed -l without a number reads differently in GNU and BSD sed"
-                if letter in "el":
+                if letter == "e":
                     value, i = _take_value(args, i, word[j + 1:])
                     if value is None:
-                        return f"sed option '-{letter}' needs a value"
-                    if letter == "e":
-                        scripts.append(value)
-                        expression_first = expression_first or not operands
+                        return "sed option '-e' needs a value"
+                    scripts.append(value)
+                    expression_first = expression_first or not operands
                     break
                 if letter not in _SED_SHORT_FLAGS:
                     return f"sed option '-{letter}' isn't recognised"

@@ -105,6 +105,8 @@ REJECTED = [
     # GNU's -l eats "-e", so the positional script is what runs
     ("sed 'e id' -l -e p notes.txt", "-l"),
     ("sed -l -n p notes.txt", "-l"),
+    ("sed -li '' s/a/b/ notes.txt", "-l"),  # BSD: -l -i
+    ("sed -nli s/a/b/ notes.txt", "-l"),
     # POSIXLY_CORRECT: options stop at the first operand, so a later -e is
     # a file name and the first operand is the script
     ("sed 'e id' notes.txt -e p", "'e'"),
@@ -181,6 +183,7 @@ ALLOWED = [
     "uniq -",
     "uniq -c -f 1 notes.txt",
     "sed -l 80 -n p notes.txt",
+    "sed -l80 -n p notes.txt",
     "uniq",
 ]
 
