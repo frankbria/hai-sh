@@ -60,21 +60,16 @@ $ pwd
    hai "list files in this directory"
    ```
 
-2. **Try with @hai prefix:**
-   ```bash
-   @hai show me large files
-   ```
-
-3. **Use keyboard shortcut:**
+2. **Use keyboard shortcut:**
    - Type: `find TypeScript files`
-   - Press: `Ctrl+X Ctrl+H` (default binding)
+   - Press: `Ctrl+X Ctrl+H` (default binding) instead of Enter
 
-4. **Explore your system:**
+3. **Explore your system:**
    ```bash
    hai "what's taking up disk space?"
    ```
 
-5. **Git workflow:**
+4. **Git workflow:**
    ```bash
    hai "show me uncommitted changes"
    ```
@@ -110,61 +105,38 @@ hai "list running processes"
 
 ---
 
-### Method 2: @hai Prefix (Recommended for Daily Use)
+### Method 2: Keyboard Shortcut (Recommended for Daily Use)
 
-Type `@hai` followed by your query:
-
-```bash
-@hai find files modified today
-@hai what's my git branch?
-@hai show disk usage
-```
-
-**How it works:**
-- Shell integration detects `@hai` prefix
-- Automatically routes to hai
-- Natural typing flow
-
-**Setup:** Requires shell integration (see [INSTALL.md](./INSTALL.md))
-
-**Best for:**
-- Daily terminal use
-- Quick queries
-- Natural workflow
-
----
-
-### Method 3: Keyboard Shortcut (Recommended for Speed)
-
-Type your query, then press the keyboard shortcut:
+Type your query, then press the keyboard shortcut instead of Enter:
 
 **Default:** `Ctrl+X Ctrl+H`
 
 **Example workflow:**
 ```bash
-# 1. Type your query (no @hai needed)
+# 1. Type your query
 find large log files
 
 # 2. Press Ctrl+X Ctrl+H
 
-# 3. hai displays dual-layer output with conversation and command
+# 3. hai displays dual-layer output and puts the command on your prompt
 
 ━━━ Conversation ━━━
 I'll search for large log files in /var/log using find with size filter.
-
 Confidence: 90% [█████████·]
-
 ═══════════════════
-━━━ Execution ━━━
 $ find /var/log -type f -size +10M
+→ Command ready on prompt. Press Enter to execute, or edit/cancel as needed.
 
-Execute this command? [Y/n]: y
-
-# 4. Command executes after confirmation
-Executing...
-/var/log/syslog.1
-/var/log/kern.log
+# 4. Press Enter to run it, or edit or clear the line first
 ```
+
+**The `@hai` prefix:** you can start the line with `@hai`
+(`@hai find files modified today`). It is only an optional prefix for the
+shortcut: the integration strips it and does the same as without it. It
+does nothing on Enter: `@hai …` followed by Enter goes to the shell as an
+ordinary command and fails with `@hai: command not found`.
+
+**Setup:** Requires shell integration (see [INSTALL.md](./INSTALL.md))
 
 **Custom key bindings:**
 ```bash
@@ -182,7 +154,7 @@ export HAI_KEY_BINDING="\eh"   # Use Alt+H
 **Features:**
 - Full dual-layer output (conversation + command)
 - Confidence scoring with visual indicators
-- Interactive confirmation before execution
+- The command lands on your prompt; nothing runs until you press Enter
 - Question mode support (no execution for informational queries)
 
 ---

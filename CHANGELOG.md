@@ -209,6 +209,13 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **The docs no longer say `@hai` works on Enter** (#125). README.md,
+  USAGE.md, INSTALL.md, `hai --help` and the message `hai-install-shell`
+  prints now say what the bash/zsh scripts do: `@hai` is an optional prefix
+  for the Ctrl+X Ctrl+H shortcut, and `@hai …` followed by Enter goes to the
+  shell and fails. USAGE.md's shortcut example now shows the command landing
+  on the prompt instead of a confirmation question.
+
 - **Session memory is kept for follow-ups** (found by #54's integration
   tests): a follow-up like "now only the biggest one" reads as a file
   request, and #47's relevance filter dropped this terminal's recent

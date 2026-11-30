@@ -26,10 +26,8 @@ hai-model status
 # Use directly
 hai "show me files modified in the last 24 hours"
 
-# Or with @hai prefix
-@hai commit just README.md to main, I'm on feature-branch
-
 # Or with keyboard shortcut - type your query then press Ctrl+X Ctrl+H
+# (instead of Enter); an @hai prefix is optional and also needs the shortcut
 find large files in home directory
 # Press Ctrl+X Ctrl+H
 ```
@@ -60,8 +58,8 @@ Commands with high confidence (≥85%) execute immediately. The explanation is s
 - **🔒 Privacy-First**: Supports local Ollama models—no API costs, data stays private
 - **⌨️ Multiple Invocation Methods**:
   - Direct command: `hai "query"`
-  - @hai prefix: `@hai query`
-  - Keyboard shortcut: `Ctrl+X Ctrl+H` (customizable)
+  - Keyboard shortcut: type a query, press `Ctrl+X Ctrl+H` (customizable); an
+    optional `@hai` prefix works only with the shortcut
 - **🎨 Smart Output Formatting**: ANSI colors with auto-detection for pipes and terminals
 
 ### LLM Provider Support
@@ -73,7 +71,7 @@ Commands with high confidence (≥85%) execute immediately. The explanation is s
 
 ### Shell Integration
 
-- **Bash**: Keyboard shortcuts and @hai prefix detection
+- **Bash**: Keyboard shortcut (Ctrl+X Ctrl+H), with an optional @hai prefix
 - **Zsh**: Full feature parity with bash
 - **Auto-completion**: Future roadmap item
 
@@ -344,20 +342,19 @@ hai "show git status"
 hai "what's taking up disk space?"
 ```
 
-**2. @hai Prefix (Best for daily use)**
-```bash
-@hai list Python files modified today
-@hai commit all changes with message 'Update docs'
-```
-
-**3. Keyboard Shortcut (Best for speed)**
+**2. Keyboard Shortcut (Best for daily use)**
 ```bash
 # 1. Type your query
 show me uncommitted git changes
 
-# 2. Press Ctrl+X Ctrl+H
+# 2. Press Ctrl+X Ctrl+H (instead of Enter)
 # 3. hai processes and suggests command
 ```
+
+You can start the line with `@hai` (`@hai list Python files modified
+today`), but it's only an optional prefix for the shortcut: hai strips it
+and does the same as without it. `@hai …` followed by Enter goes to the
+shell as an ordinary command and fails (`@hai: command not found`).
 
 ### CLI Flags
 
