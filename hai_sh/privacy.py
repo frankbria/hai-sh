@@ -28,8 +28,16 @@ def check_privacy_risks(provider_name: str, config: Optional[dict] = None) -> tu
     # Check if using cloud LLM provider
     cloud_providers = ["openai", "anthropic", "openaiProvider", "anthropicProvider"]
     is_cloud = any(cloud in provider_name.lower() for cloud in cloud_providers)
+    # Ollama whose base_url points at another machine sends the prompt off
+    # this machine too (#107)
+    remote_ollama = False
+    if not is_cloud and "ollama" in provider_name.lower() and config:
+        from hai_sh.prompt import history_allowed_for
 
-    if is_cloud:
+        settings = {**config, "provider": "ollama", "context": {"include_history_for_cloud": False}}
+        remote_ollama = not history_allowed_for(settings)
+
+    if is_cloud or remote_ollama:
         has_risks = True
 
         # Check if user prefers local LLM
@@ -37,13 +45,21 @@ def check_privacy_risks(provider_name: str, config: Optional[dict] = None) -> tu
             privacy_settings = config.get("privacy") or {}
             prefer_local = privacy_settings.get("prefer_local_llm", True)
 
-            if prefer_local:
+            if prefer_local and remote_ollama:
+                warnings.append(
+                    "⚠️  WARNING: Ollama's base_url points at another machine."
+                )
+                warnings.append(
+                    "   Your commands and context will be sent to it."
+                )
+            elif prefer_local:
                 warnings.append(
                     "⚠️  WARNING: Using cloud LLM provider. Consider Ollama for privacy."
                 )
                 warnings.append(
                     "   Your commands and context will be sent to third-party servers."
                 )
+            if prefer_local:
                 context = config.get("context") or {}
                 if context.get("include_history", True) and context.get(
                     "include_history_for_cloud", False
@@ -54,7 +70,7 @@ def check_privacy_risks(provider_name: str, config: Optional[dict] = None) -> tu
                     )
                 else:
                     warnings.append(
-                        "   Shell history isn't sent to cloud providers unless you set "
+                        "   Shell history isn't sent unless you set "
                         "context.include_history_for_cloud: true."
                     )
                 warnings.append(

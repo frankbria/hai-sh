@@ -227,3 +227,23 @@ def test_privacy_warning_respects_include_history_false():
     config = {"context": {"include_history": False, "include_history_for_cloud": True}}
     text = "\n".join(check_privacy_risks("openai", config)[1])
     assert "is sent" not in text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("opted_in", [False, True])
+def test_privacy_warning_for_remote_ollama(opted_in):
+    from hai_sh.privacy import check_privacy_risks
+
+    remote = {
+        "providers": {"ollama": {"base_url": "https://ollama.example.com"}},
+        "context": {"include_history_for_cloud": opted_in},
+    }
+    risky, warnings = check_privacy_risks("ollama", remote)
+    text = "\n".join(warnings)
+    assert risky is True
+    assert "another machine" in text
+    assert "include_history_for_cloud" in text
+    assert ("is sent" in text) is opted_in
+    # Ollama on this machine: no warning, as before
+    assert check_privacy_risks("ollama", {"providers": {"ollama": {"base_url": "http://localhost:11434"}}}) == (False, [])
+    assert check_privacy_risks("ollama", {}) == (False, [])
