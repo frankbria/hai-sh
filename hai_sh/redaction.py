@@ -94,10 +94,15 @@ _FIRST_WORD_VALUES = [
     (re.compile(r'(token\s*[:=]\s*)[^\s\n]+', re.IGNORECASE), "***TOKEN_REDACTED***"),
     (re.compile(r'(secret\s*[:=]\s*)[^\s\n]+', re.IGNORECASE), "***SECRET_REDACTED***"),
     (re.compile(r'(api[_-]?key\s*[:=]\s*)[^\s\n]+', re.IGNORECASE), "***API_KEY_REDACTED***"),
-    # (The old NAME_KEY pattern isn't repeated here: _NAMED_VALUES's generic
-    # branch contains it unchanged, and running it twice doubled the cost on
-    # long upper-case runs.)
 ]
+# The old NAME_KEY pattern. It's needed even though _NAMED_VALUES has the same
+# branch: there, an earlier value can swallow the name. It runs only when an
+# upper-case keyword is followed by ':' or '=' somewhere (every match needs
+# one), since on a long upper-case run it costs as much as the whole pass.
+_FIRST_WORD_GENERIC = re.compile(
+    r'([A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)\s*[:=]\s*)[a-zA-Z0-9+/=]{20,}'
+)
+_GENERIC_HINT = re.compile(r'(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)\s*[:=]')
 
 
 def _named_value_span(m: "re.Match[str]") -> tuple[int, int, str]:
@@ -113,6 +118,11 @@ def _redact_named_values(text: str) -> str:
     spans = [_named_value_span(m) for m in _NAMED_VALUES.finditer(text)]
     for pattern, marker in _FIRST_WORD_VALUES:
         spans.extend((m.end(1), m.end(), marker) for m in pattern.finditer(text))
+    if _GENERIC_HINT.search(text):
+        spans.extend(
+            (m.end(1), m.end(), "***CREDENTIAL_REDACTED***")
+            for m in _FIRST_WORD_GENERIC.finditer(text)
+        )
     if not spans:
         return text
     # Earliest start first; for the same start, the longest span (stable, so
