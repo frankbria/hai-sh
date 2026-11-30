@@ -27,7 +27,7 @@ _QUOTED = r'''(?:"(?:[^"\\\n]|\\.){0,1024}"|'[^'\n]{0,1024}')'''
 # upper-case NAME_KEY-style name with a quoted or 20+ character value.
 _NEXT_KEY = (
     r'[,;&|]\s*["\']?(?:'
-    r'[A-Za-z0-9_-]{0,64}?(?:aws_secret_access_key|password|token|secret|api[_-]?key)'
+    r'[A-Za-z0-9_-]*?(?:aws_secret_access_key|password|token|secret|api[_-]?key)'
     r'["\']?\s*[:=]\s*[^\s]'
     r'|(?-i:[A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD))'
     r'["\']?\s*[:=]\s*(?:["\']|[a-zA-Z0-9+/=]{20})'

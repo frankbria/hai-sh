@@ -285,3 +285,9 @@ def test_jwt_in_a_generic_credential_is_fully_redacted():
     jwt = seg + "." + "eyJ" + "zdWIiOiIxMjM0In0" + "." + "sigSIGsigSIGsig"
     out = redact_sensitive_output("DEPLOY_KEY=" + jwt + " rest")
     assert "zdWIiOiIxMjM0In0" not in out and "sigSIGsigSIGsig" not in out
+
+
+@pytest.mark.unit
+def test_next_key_with_a_long_prefix():
+    out = redact_sensitive_output('{"password":"a","' + "A" * 65 + '_TOKEN": "private tail"}')
+    assert "private" not in out and "tail" not in out
