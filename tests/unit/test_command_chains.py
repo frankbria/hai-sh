@@ -29,6 +29,7 @@ ALLOWED = [
     'echo "fish & chips"',
     # a comment is not run, so operators in it don't split
     "echo hello # note | wc -c",
+    "echo hello\t# note | wc -c",
     # awk/sed reading a program from a file is unchanged
     "cat f | awk -f prog.awk",
 ]
@@ -108,6 +109,9 @@ BLOCKED = [
     ("printf 'x' | sed -f \\-", "program"),
     # a comment ends at a newline; what follows is a command
     ("echo ok # comment\ntouch proof && echo done", "newline"),
+    # only space and tab end a word in Bash; \r before # is part of the word
+    ("echo hello\r# note && touch proof", "touch"),
+    ("echo hello\f# note && touch proof", "touch"),
 ]
 
 

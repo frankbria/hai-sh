@@ -570,7 +570,7 @@ def split_command_chain(command: str) -> list[tuple[str, Optional[str]]]:
             # $'...' has its own escapes (\' doesn't end it); rather than
             # model them, reject it so the quote state can't drift from Bash's.
             raise ValueError("$'...' and $\"...\" quoting is not allowed")
-        if ch == "#" and (not buf or buf[-1].isspace()):
+        if ch == "#" and (not buf or buf[-1] in (" ", "\t")):
             # A comment runs to the end of the line; a newline after it
             # starts another command.
             if "\n" in command[i:]:
