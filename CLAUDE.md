@@ -94,6 +94,7 @@ hai_sh/
 ├── redaction.py         # Sensitive data output redaction
 ├── schema.py            # Pydantic data models
 ├── theme.py             # Terminal theme & color definitions
+├── tool_rules.py        # awk/sed/find/sort/uniq argument rules (no exec/write forms)
 ├── tui.py               # Textual/Rich TUI application
 ├── providers/
 │   ├── base.py          # BaseLLMProvider abstract class
@@ -236,7 +237,7 @@ hai-sh implements **defense-in-depth** security with multiple protection layers:
 
 ### Command Validation (3 Layers)
 1. **Injection Detection** - Blocks 18 injection patterns (`;`, `||`, `$()`, `${`, `wget`, etc.)
-2. **Allow-List (Primary)** - Decides what may run without asking. A command that fails it is still offered, but hai shows the reason and always asks first, even with `--yes`; a command the user edits at the prompt runs as typed (decision on #134). `|` and `&&` are allowed when every command in the chain passes the allow-list on its own (`split_command_chain` in prompt.py; decision on #93). `||`, `;`, background `&`, `|&`, newlines, redirects and write commands fail it; dev tools (python, node, pip, uv…) may not follow a `|`
+2. **Allow-List (Primary)** - Decides what may run without asking. A command that fails it is still offered, but hai shows the reason and always asks first, even with `--yes`; a command the user edits at the prompt runs as typed (decision on #134). `|` and `&&` are allowed when every command in the chain passes the allow-list on its own (`split_command_chain` in prompt.py; decision on #93). `||`, `;`, background `&`, `|&`, newlines, redirects and write commands fail it; dev tools (python, node, pip, uv…) may not follow a `|`. awk, sed, find, sort and uniq also fail it in forms that run commands or write files (`tool_rules.py`, #128), in every segment of a chain
 3. **Blacklist (Defense-in-Depth)** - Dangerous operation detection
 
 Auto-run (`autorun.auto_run_check`, #126): beyond the confidence threshold, a command runs without asking only if every command in the chain is a pure reader and every file it names exists.

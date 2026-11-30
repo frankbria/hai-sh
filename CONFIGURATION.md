@@ -1573,9 +1573,39 @@ typed. These rules are not configurable:
   `git status && git checkout main` don't. A `|` or `&` inside quotes is
   text (`grep -E 'WARN|ERROR' app.log` is one command). The dev tools above
   may start a chain but not follow a `|`, since `echo code | python3` would
-  run the piped text as a program; for the same reason `awk` and `sed`
-  after a `|` may not load their program from a file (`awk -f -`,
-  `sed -f script.sed`); inline programs are fine.
+  run the piped text as a program.
+- **awk, sed, find, sort and uniq may not run commands or write files**
+  through their own arguments. This applies to every command in a chain.
+  Rejected forms, each with a harmless form that passes:
+  - awk: `system`, `getline` or `@` anywhere in the program (indirect calls,
+    `@load`, `@include`), a `>` or `|` anywhere after a `print`/`printf`, a
+    program file (`-f`), and options other than `-F`, `-v`, `-e`/`--source`
+    and a few plain flags. The program text is checked as written, strings
+    and regexes included, so `awk '{print "a > b"}'` also asks.
+    `awk '{print $1}' f`, `awk '$3 > 100 {print $1}' f` and
+    `awk '/WARN|ERROR/' app.log` pass.
+  - sed: the `e` and `w`/`W` commands, the `e` and `w` flags of `s///`,
+    `-i`/`--in-place`, a script file (`-f`), and any script hai can't read
+    command by command (an unknown command, an unterminated `s`, a `\`
+    inside `[...]`), and `-l` without a number (GNU and BSD sed read it
+    differently). When a file name comes before any `-e`, it is checked as
+    a script too, since with `POSIXLY_CORRECT` sed stops reading options
+    there. `sed 's/a/b/g' f`, `sed -n '1,5p' f` pass.
+  - find: `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint`,
+    `-fprint0`, `-fprintf`, `-fls`. `find . -name '*.py' -print` passes.
+  - sort: `-o`/`--output`, `--compress-program`, and long options it
+    doesn't know. `sort -t, -k2 f` passes.
+  - uniq: a second file name (`uniq in out` writes `out`); any word after
+    the first file name counts, since with `POSIXLY_CORRECT` `uniq in -c`
+    writes a file named `-c`. `uniq -c f` passes.
+  - For these five tools, `*`, `?`, `[`, `{` and `$` must be quoted: a glob
+    could expand to a file named `-delete`, `{-o,out}` to `-o out`, and
+    `uniq *.txt` to two files. `find . -name '*.py'` passes;
+    `find . -name *.py` asks. A backslash-newline outside single quotes
+    also asks.
+
+  These rules lean strict: a harmless script they can't read only costs
+  a prompt.
 - **Always asked about:** `||`, `;`, a background `&`, `|&`, a newline between
   commands, `<`/`>` redirects, `$(...)`, backticks, `${...}`, `$'...'` quoting,
   and every command not on the allow-list (`mkdir`, `mv`, `tar`,
