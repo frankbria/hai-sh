@@ -111,9 +111,9 @@ def test_prefix_heavy_output_is_fast(text):
 
 @pytest.mark.unit
 @pytest.mark.parametrize("text", PREFIX_HEAVY, ids=IDS)
-def test_prefix_heavy_output_costs_like_plain_text(text):
-    """The whole redactor on prefix-heavy output costs about what it costs on
-    plain text of the same size (the other patterns take a few ms on 55 KB on
-    their own, so this is relative rather than a fixed bound)."""
-    plain = _best_ms(redact_sensitive_output, "x" * len(text))
-    assert _best_ms(redact_sensitive_output, text) < 2 * plain + 5
+def test_whole_redactor_on_prefix_heavy_output_is_fast(text):
+    """The whole redactor: the quadratic patterns took 100-900 ms on these
+    inputs; now a few ms (10 ms on a slow macOS CI runner). A bound relative
+    to plain text broke once plain text got faster, so this one is fixed and
+    generous."""
+    assert _best_ms(redact_sensitive_output, text) < 50

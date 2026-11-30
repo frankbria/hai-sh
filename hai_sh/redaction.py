@@ -19,18 +19,25 @@ from typing import Optional
 #   unterminated quotes linear.
 _NAME_END = r'["\']?\s*[:=]\s*'
 _QUOTED = r'''(?:"(?:[^"\\\n]|\\.){0,1024}"|'[^'\n]{0,1024}')'''
-_VALUE = r'(?:' + _QUOTED + r'|[^\s\n])+'
+# ...but it stops before ', "token":' and the like, so a credential key
+# after a value gets its own redaction instead of being swallowed.
+_NEXT_KEY = (
+    r',\s*["\'][A-Za-z0-9_-]{0,64}?'
+    r'(?:aws_secret_access_key|password|passwd|pwd|token|secret|api[_-]?key|key)'
+    r'["\']\s*[:=]'
+)
+_VALUE = r'(?:' + _QUOTED + r'|(?!' + _NEXT_KEY + r')[^\s\n])+'
 
 # Patterns 4, 6-9 and 11 in one pass, so the leftmost name wins: a name
 # inside another's quoted value ({"token": "... password=x"},
 # DEPLOY_KEY="... password=x") can't cut that value short.
 _NAMED_VALUES = re.compile(
     # 4, 6-9: aws_secret_access_key, password, token, secret, api key (any case)
-    # The name may come after up to 64 word characters (MY_TOKEN=), so this
+    # The name may come after other word characters (MY_TOKEN=), so this
     # branch starts as far left as branch 11 and wins over it: its value is
     # the longer one.
     # (tried only at the start of a word, so it costs one attempt per word).
-    r'(?P<named>(?:(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{1,64}?)?'
+    r'(?P<named>(?:(?<![A-Za-z0-9_-])[A-Za-z0-9_-]+?)?'
     r'(?P<name>aws_secret_access_key|password|token|secret|api[_-]?key)'
     + _NAME_END + r')' + _VALUE
     # 11: NAME_KEY, NAME_SECRET, ... in upper case, with a quoted value or
@@ -111,25 +118,28 @@ def redact_sensitive_output(output: str) -> str:
         redacted
     )
 
+    # Pattern 10: SSH private keys (before the named values, which could
+    # otherwise cut a PEM header out of a quoted value)
+    redacted = re.sub(
+        # Any PEM private key: RSA, EC, OPENSSH, DSA, ENCRYPTED (PKCS#8), plain
+        r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----',
+        '***SSH_PRIVATE_KEY_REDACTED***',
+        redacted
+    )
+
     # Patterns 4, 6-9 and 11: AWS secret access keys, passwords, tokens,
     # secrets, API keys and NAME_KEY-style credentials after '=' or ':' (one
     # pass; see _NAMED_VALUES)
+    # (re.IGNORECASE also matches some non-ASCII letters, like the long s,
+    # so non-ASCII output always takes the pass.)
     lowered = redacted.lower()
-    if any(word in lowered for word in _NAMED_VALUE_WORDS):
+    if not redacted.isascii() or any(word in lowered for word in _NAMED_VALUE_WORDS):
         redacted = _NAMED_VALUES.sub(_named_value_marker, redacted)
 
     # Pattern 5: JWT tokens
     redacted = re.sub(
         r'eyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+',
         '***JWT_TOKEN_REDACTED***',
-        redacted
-    )
-
-    # Pattern 10: SSH private keys
-    redacted = re.sub(
-        # Any PEM private key: RSA, EC, OPENSSH, DSA, ENCRYPTED (PKCS#8), plain
-        r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----',
-        '***SSH_PRIVATE_KEY_REDACTED***',
         redacted
     )
 

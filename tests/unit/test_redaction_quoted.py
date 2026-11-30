@@ -202,3 +202,46 @@ def test_long_runs_with_a_name_in_them_stay_fast(blob):
         redact_sensitive_output(blob)
         best = min(best, time.perf_counter() - t0)
     assert best < 0.5
+
+
+# --- review round 4 on #132 ---------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["DEPLOY_KEY", "password", "token"])
+def test_pem_inside_a_named_value_is_still_redacted(name):
+    body = "MIIEow" + "IBAAKCAQEA" * 3
+    pem = (
+        "-----BEGIN RSA PRIVATE " + "KEY-----\n" + body + "\n"
+        "-----END RSA PRIVATE " + "KEY-----"
+    )
+    out = redact_sensitive_output(name + '="' + pem + '"')
+    assert body not in out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"password":"example","token": "sensitive value"}',
+        '{"password": "example", "api_key": "sensitive value"}',
+        "{'secret':'example','DB_PASSWORD': 'sensitive value'}",
+    ],
+)
+def test_next_json_credential_key_gets_its_own_redaction(text):
+    out = redact_sensitive_output(text)
+    _hidden(out, "example", "sensitive value")
+
+
+@pytest.mark.unit
+def test_long_prefix_before_a_named_word():
+    out = redact_sensitive_output("A" * 65 + "_TOKEN=" + LONG + "-sensitive rest")
+    _hidden(out, LONG, "sensitive")
+    assert out.endswith(" rest")
+
+
+@pytest.mark.unit
+def test_unicode_case_variants_still_go_through_the_named_pass():
+    # re.IGNORECASE matches the long s (U+017F) against 's'.
+    out = redact_sensitive_output("ſecret=example")
+    _hidden(out, "example")
