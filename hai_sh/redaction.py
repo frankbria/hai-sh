@@ -21,11 +21,17 @@ _NAME_END = r'["\']?\s*[:=]\s*'
 _QUOTED = r'''(?:"(?:[^"\\\n]|\\.){0,1024}"|'[^'\n]{0,1024}')'''
 # ...but it stops before ', "token":', '&password=' and the like, so the
 # next credential name after a value gets its own redaction instead of being
-# swallowed with its value left out.
+# swallowed with its value left out. It stops only where one of the
+# _NAMED_VALUES branches below will match (otherwise it would expose what
+# follows): a password/token/secret/api-key name with a value, or an
+# upper-case NAME_KEY-style name with a quoted or 20+ character value.
 _NEXT_KEY = (
-    r'[,;&|]\s*["\']?[A-Za-z0-9_-]{0,64}?'
-    r'(?:aws_secret_access_key|password|passwd|pwd|token|secret|api[_-]?key|key)'
-    r'["\']?\s*[:=]'
+    r'[,;&|]\s*["\']?(?:'
+    r'[A-Za-z0-9_-]{0,64}?(?:aws_secret_access_key|password|token|secret|api[_-]?key)'
+    r'["\']?\s*[:=]\s*[^\s]'
+    r'|(?-i:[A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD))'
+    r'["\']?\s*[:=]\s*(?:["\']|[a-zA-Z0-9+/=]{20})'
+    r')'
 )
 _VALUE = r'(?:' + _QUOTED + r'|(?!' + _NEXT_KEY + r')[^\s\n])+'
 
@@ -119,6 +125,13 @@ def redact_sensitive_output(output: str) -> str:
         redacted
     )
 
+    # Pattern 5: JWT tokens
+    redacted = re.sub(
+        r'eyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+',
+        '***JWT_TOKEN_REDACTED***',
+        redacted
+    )
+
     # Pattern 10: SSH private keys (before the named values, which could
     # otherwise cut a PEM header out of a quoted value)
     redacted = re.sub(
@@ -136,13 +149,6 @@ def redact_sensitive_output(output: str) -> str:
     lowered = redacted.lower()
     if not redacted.isascii() or any(word in lowered for word in _NAMED_VALUE_WORDS):
         redacted = _NAMED_VALUES.sub(_named_value_marker, redacted)
-
-    # Pattern 5: JWT tokens
-    redacted = re.sub(
-        r'eyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+',
-        '***JWT_TOKEN_REDACTED***',
-        redacted
-    )
 
     # Pattern 12: GitHub tokens (ghp_, gho_, ghu_, ghs_, ghr_)
     redacted = re.sub(

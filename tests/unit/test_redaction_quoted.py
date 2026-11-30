@@ -261,3 +261,27 @@ def test_each_named_value_in_a_run_is_hidden(text, hidden):
     out = redact_sensitive_output(text)
     for piece in hidden:
         assert piece not in out, out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text, hidden",
+    [
+        ("PASSWORD=alpha&key=private-tail rest", ["alpha", "private-tail"]),
+        ("password=alpha,pwd=private-tail rest", ["alpha", "private-tail"]),
+        ('{"password":"a","DEPLOY_KEY": "secret value"}', ['"a"', "secret value"]),
+        ("password=a,DEPLOY_KEY=" + LONG + " rest", ["a,", LONG]),
+    ],
+)
+def test_value_stops_only_where_the_next_name_will_be_redacted(text, hidden):
+    out = redact_sensitive_output(text)
+    for piece in hidden:
+        assert piece not in out, out
+
+
+@pytest.mark.unit
+def test_jwt_in_a_generic_credential_is_fully_redacted():
+    seg = "eyJ" + "hbGciOiJIUzI1NiJ9abcdefgh"
+    jwt = seg + "." + "eyJ" + "zdWIiOiIxMjM0In0" + "." + "sigSIGsigSIGsig"
+    out = redact_sensitive_output("DEPLOY_KEY=" + jwt + " rest")
+    assert "zdWIiOiIxMjM0In0" not in out and "sigSIGsigSIGsig" not in out
