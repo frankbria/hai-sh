@@ -37,15 +37,18 @@ _KEY_AHEAD = (
     r')'
 )
 _NEXT_KEY = r'[,;&|{]\s*["\']?' + _KEY_AHEAD
-# A backslash outside quotes escapes the next character, as in the shell, so
-# an escaped quote never starts a quoted piece (otherwise a line of \"
-# could start a failing scan to the end of the line at every quote).
-# A value doesn't start with such a name either (token=password: x), so
-# that name gets matched with its own value. (Only an unquoted one: a
-# quoted value that starts with a name is still one value.)
+# A value doesn't start with a bare password/token/... name and its value
+# either (token=password: x), so that name gets matched with its own
+# value. (Only exactly such a name: a quoted value, or one like
+# abc.token=..., is still one value.)
+# A backslash outside quotes escapes the next character, a space included
+# (correct\ horse is one word), as in the shell. So an escaped quote never
+# starts a quoted piece (otherwise a line of \" could start a failing scan
+# to the end of the line at every quote).
 _VALUE = (
-    r'(?!' + _KEY_AHEAD + r')'
-    r'(?:' + _QUOTED + r'|\\[^\s]|(?!' + _NEXT_KEY + r')[^\s\n])+'
+    r'(?!(?:aws_secret_access_key|password|token|secret|api[_-]?key)'
+    r'["\']?\s*[:=]\s*[^\s])'
+    r'(?:' + _QUOTED + r'|\\[^\n]|(?!' + _NEXT_KEY + r')[^\s\n])+'
 )
 
 # Patterns 4, 6-9 and 11 in one pass, so the leftmost name wins: a name

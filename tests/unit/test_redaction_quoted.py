@@ -417,3 +417,20 @@ def test_unmatched_pem_headers_stay_linear(text):
 def test_quoted_value_that_starts_with_a_name_is_one_value(text):
     out = redact_sensitive_output(text)
     assert "private" not in out and "tail" not in out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text, hidden",
+    [
+        ("password=abc.token=private rest", ["abc", "private"]),
+        ("password=abc_token=private rest", ["abc", "private"]),
+        ("password=ABC_KEY=" + LONG + " rest", ["ABC", LONG]),
+        ("PASSWORD=correct\\ horse\\ battery rest", ["correct", "horse", "battery"]),
+    ],
+)
+def test_round_14_cases(text, hidden):
+    out = redact_sensitive_output(text)
+    for piece in hidden:
+        assert piece not in out, out
+    assert out.endswith(" rest")
