@@ -26,8 +26,8 @@ _QUOTED = r'''(?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*')'''
 # _NAMED_VALUES branches below will match (otherwise it would expose what
 # follows): a password/token/secret/api-key name with a value, or an
 # upper-case NAME_KEY-style name with a quoted or 20+ character value.
-_NEXT_KEY = (
-    r'[,;&|{]\s*["\']?(?:'
+_KEY_AHEAD = (
+    r'["\']?(?:'
     r'[A-Za-z0-9_.-]*?(?:aws_secret_access_key|password|token|secret|api[_-]?key)'
     r'["\']?\s*[:=]\s*[^\s]'
     r'|(?-i:[A-Z_]+(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD))'
@@ -36,10 +36,16 @@ _NEXT_KEY = (
     r'["\']?\s*[:=]\s*(?:["\']|[a-zA-Z0-9+/=]{20,}(?![^\s,;&|\]}]))'
     r')'
 )
+_NEXT_KEY = r'[,;&|{]\s*' + _KEY_AHEAD
 # A backslash outside quotes escapes the next character, as in the shell, so
 # an escaped quote never starts a quoted piece (otherwise a line of \"
 # could start a failing scan to the end of the line at every quote).
-_VALUE = r'(?:' + _QUOTED + r'|\\[^\s]|(?!' + _NEXT_KEY + r')[^\s\n])+'
+# A value doesn't start with such a name either (token=password: x), so
+# that name gets matched with its own value.
+_VALUE = (
+    r'(?!' + _KEY_AHEAD + r')'
+    r'(?:' + _QUOTED + r'|\\[^\s]|(?!' + _NEXT_KEY + r')[^\s\n])+'
+)
 
 # Patterns 4, 6-9 and 11 in one pass, so the leftmost name wins: a name
 # inside another's quoted value ({"token": "... password=x"},
@@ -139,13 +145,9 @@ def redact_sensitive_output(output: str) -> str:
     )
 
     # Pattern 10: SSH private keys (before the named values, which could
-    # otherwise cut a PEM header out of a quoted value)
-    redacted = re.sub(
-        # Any PEM private key: RSA, EC, OPENSSH, DSA, ENCRYPTED (PKCS#8), plain
-        r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----',
-        '***SSH_PRIVATE_KEY_REDACTED***',
-        redacted
-    )
+    # otherwise cut a PEM header out of a quoted value). Any PEM private key:
+    # RSA, EC, OPENSSH, DSA, ENCRYPTED (PKCS#8), plain.
+    redacted = _redact_pem_blocks(redacted)
 
     # Patterns 4, 6-9 and 11: AWS secret access keys, passwords, tokens,
     # secrets, API keys and NAME_KEY-style credentials after '=' or ':' (one
@@ -251,6 +253,31 @@ def _redact_connection_strings(text: str, kind: str) -> str:
         parts.append(text[copied:m.start()])
         parts.append(replacement)
         copied = search_from = host.end()
+    parts.append(text[copied:])
+    return ''.join(parts)
+
+
+# Pattern 10 redacts what ``re.sub(BEGIN + r'[\s\S]*?' + END, ...)`` would,
+# but finds the END once per BEGIN and stops when there is none. As a
+# regex, every BEGIN with no END after it rescanned the rest of the output
+# (quadratic in the number of unmatched headers).
+_PEM_BEGIN = re.compile(r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----')
+_PEM_END = re.compile(r'-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----')
+
+
+def _redact_pem_blocks(text: str) -> str:
+    parts = []
+    copied = search_from = 0
+    while True:
+        begin = _PEM_BEGIN.search(text, search_from)
+        if not begin:
+            break
+        end = _PEM_END.search(text, begin.end())
+        if not end:
+            break  # no END after this BEGIN, so none after a later one either
+        parts.append(text[copied:begin.start()])
+        parts.append('***SSH_PRIVATE_KEY_REDACTED***')
+        copied = search_from = end.end()
     parts.append(text[copied:])
     return ''.join(parts)
 

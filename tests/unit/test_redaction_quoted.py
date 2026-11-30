@@ -381,3 +381,30 @@ def test_round_11_cases(text, hidden):
     out = redact_sensitive_output(text)
     for piece in hidden:
         assert piece not in out, out
+
+
+# --- review round 12 on #132 --------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text", ["token=password: hunter2", "secret=api_key=hunter2", 'token="x",password=hunter2'])
+def test_value_that_starts_with_another_name(text):
+    assert "hunter2" not in redact_sensitive_output(text)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text",
+    [
+        "password=-----BEGIN PRIVATE " + "KEY-----\n" * 1,
+        ("password=-----BEGIN PRIVATE " + "KEY-----\n") * 3000,
+        ("-----BEGIN RSA PRIVATE " + "KEY-----\nabc\n") * 3000,
+    ],
+)
+def test_unmatched_pem_headers_stay_linear(text):
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        redact_sensitive_output(text)
+        best = min(best, time.perf_counter() - t0)
+    assert best < 0.25
