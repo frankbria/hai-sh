@@ -173,3 +173,57 @@ def test_main_sends_history_only_where_allowed(bash_history, provider_name, expe
          patch("sys.stdout", new_callable=io.StringIO):
         assert main() == 0
     assert (SAFE in seen["system_prompt"]) is expect_history
+
+
+# --- review round 1 on #133 ---------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "base_url, allowed",
+    [
+        (None, True),
+        ("http://localhost:11434", True),
+        ("http://127.0.0.1:11435", True),
+        ("http://[::1]:11434", True),
+        ("http://LOCALHOST:11434/", True),
+        ("https://ollama.example.com", False),
+        ("http://192.168.1.20:11434", False),
+        ("http://gpu-box:11434", False),
+        ("not a url", False),
+    ],
+)
+def test_only_ollama_on_this_machine_counts_as_local(base_url, allowed):
+    config = {"provider": "ollama", "context": {}}
+    if base_url is not None:
+        config["providers"] = {"ollama": {"base_url": base_url}}
+    assert history_allowed_for(config) is allowed
+    config["context"]["include_history_for_cloud"] = True
+    assert history_allowed_for(config) is True
+
+
+@pytest.mark.unit
+def test_remote_ollama_gets_no_history_by_default(bash_history):
+    config = _config("ollama")
+    config["providers"] = {"ollama": {"base_url": "https://ollama.example.com"}}
+    ctx = collect_context(config=config, query="what did I just run")
+    assert SAFE not in build_system_prompt(ctx)
+
+
+@pytest.mark.unit
+def test_null_sections_are_tolerated():
+    from hai_sh.privacy import check_privacy_risks
+
+    assert check_privacy_risks("openai", {"context": None})[0] is True
+    assert history_allowed_for({"provider": "openai", "context": None}) is False
+    assert history_allowed_for({"provider": "ollama", "providers": None}) is True
+    assert history_allowed_for({"provider": "ollama", "providers": {"ollama": None}}) is True
+
+
+@pytest.mark.unit
+def test_privacy_warning_respects_include_history_false():
+    from hai_sh.privacy import check_privacy_risks
+
+    config = {"context": {"include_history": False, "include_history_for_cloud": True}}
+    text = "\n".join(check_privacy_risks("openai", config)[1])
+    assert "is sent" not in text

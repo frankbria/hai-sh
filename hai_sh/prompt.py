@@ -1581,16 +1581,42 @@ def history_allowed_for(config: Optional[dict[str, Any]]) -> bool:
     """
     Whether shell history may go into the prompt for ``config["provider"]``.
 
-    Local providers (Ollama) always may. Cloud providers only when the user
-    opted in with ``context.include_history_for_cloud`` (default off, #107):
+    Ollama on this machine (a localhost or loopback base_url) always may.
+    Cloud providers, and Ollama elsewhere, only when the user opted in with
+    ``context.include_history_for_cloud`` (default off, #107):
     a text filter can't catch every secret a shell command can hold, and
     the risk is a secret leaving the machine. The credential filter still
     applies either way.
     """
     config = config or {}
-    if config.get("provider", "ollama") in LOCAL_PROVIDERS:
+    if (config.get("context") or {}).get("include_history_for_cloud", False):
         return True
-    return bool(config.get("context", {}).get("include_history_for_cloud", False))
+    provider = config.get("provider", "ollama")
+    if provider not in LOCAL_PROVIDERS:
+        return False
+    # Ollama counts as local only when it runs on this machine: a remote
+    # base_url sends the prompt elsewhere just like a cloud provider.
+    settings = (config.get("providers") or {}).get(provider) or {}
+    return _is_loopback_url(settings.get("base_url") or "http://localhost:11434")
+
+
+def _is_loopback_url(url: str) -> bool:
+    """True if ``url`` points at this machine (localhost or a loopback IP)."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    try:
+        host = urlsplit(str(url).strip()).hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def collect_context(

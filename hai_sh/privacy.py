@@ -34,7 +34,7 @@ def check_privacy_risks(provider_name: str, config: Optional[dict] = None) -> tu
 
         # Check if user prefers local LLM
         if config:
-            privacy_settings = config.get("privacy", {})
+            privacy_settings = config.get("privacy") or {}
             prefer_local = privacy_settings.get("prefer_local_llm", True)
 
             if prefer_local:
@@ -44,7 +44,10 @@ def check_privacy_risks(provider_name: str, config: Optional[dict] = None) -> tu
                 warnings.append(
                     "   Your commands and context will be sent to third-party servers."
                 )
-                if config.get("context", {}).get("include_history_for_cloud", False):
+                context = config.get("context") or {}
+                if context.get("include_history", True) and context.get(
+                    "include_history_for_cloud", False
+                ):
                     warnings.append(
                         "   Your recent shell history is sent too "
                         "(context.include_history_for_cloud: true)."

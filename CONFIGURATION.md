@@ -759,8 +759,10 @@ It's off by default because a shell command can hide a secret in ways a
 text filter can't follow (`$(...)`, variables, aliases, heredocs), and with
 a cloud provider that secret would leave your machine. When you turn it on,
 history still goes through the same credential filter as for Ollama.
-`include_history: false` turns history off for every provider. Any provider
-other than Ollama counts as cloud. If hai switches to a cloud provider
+`include_history: false` turns history off for every provider. Only Ollama
+on this machine (a `base_url` on `localhost` or a loopback address, as by
+default) counts as local; any other provider, and an Ollama `base_url`
+pointing at another machine, counts as cloud. If hai switches to a cloud provider
 partway through a request (for example after a missing Ollama model), the
 history is dropped before the request is sent.
 

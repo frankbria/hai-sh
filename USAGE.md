@@ -543,8 +543,9 @@ hai filters before anything reaches the model:
   sent, even if you ask for them in `env_include`.
 - **Shell history and cloud providers**: OpenAI and Anthropic get your
   recent shell commands only if you set
-  `context.include_history_for_cloud: true` (off by default). Local Ollama
-  gets them whenever `include_history` is on.
+  `context.include_history_for_cloud: true` (off by default), and so does an
+  Ollama on another machine. Ollama on this machine gets them whenever
+  `include_history` is on.
 - **Size**: the prompt is sized to the model's window, so a small local
   model never gets more than it can read.
 

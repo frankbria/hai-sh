@@ -210,7 +210,8 @@ Not yet published to PyPI.
 - **Shell history goes to cloud providers only if you opt in** (#107).
   New setting `context.include_history_for_cloud` (default `false`): with
   OpenAI or Anthropic, no shell history is in the prompt unless it's on.
-  Local Ollama gets history as before. The credential filter still applies
+  Local Ollama gets history as before; an Ollama `base_url` on another
+  machine counts as cloud. The credential filter still applies
   to both. If hai switches to a cloud provider after collecting context,
   the history is dropped first. The cloud privacy warning says which applies.
 
