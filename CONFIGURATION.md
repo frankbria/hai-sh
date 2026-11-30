@@ -1591,12 +1591,14 @@ typed. These rules are not configurable:
   - find: `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint`,
     `-fprint0`, `-fprintf`, `-fls`. `find . -name '*.py' -print` passes.
   - sort: `-o`/`--output` and `--compress-program`. `sort -t, -k2 f` passes.
-  - uniq: a second file name (`uniq in out` writes `out`). `uniq -c f`
-    passes.
+  - uniq: a second file name (`uniq in out` writes `out`); any word after
+    the first file name counts, since with `POSIXLY_CORRECT` `uniq in -c`
+    writes a file named `-c`. `uniq -c f` passes.
   - For these five tools, `*`, `?`, `[`, `{` and `$` must be quoted: a glob
     could expand to a file named `-delete`, `{-o,out}` to `-o out`, and
     `uniq *.txt` to two files. `find . -name '*.py'` passes;
-    `find . -name *.py` asks.
+    `find . -name *.py` asks. A backslash-newline outside single quotes
+    also asks.
 
   These rules lean strict: a harmless script they can't read only costs
   a prompt.

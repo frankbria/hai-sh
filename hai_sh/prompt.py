@@ -738,6 +738,8 @@ def _validate_segment(segment: str, receives_pipe: bool = False) -> tuple[bool, 
         if why:
             return False, why
         expanded = unquoted_expansion(segment)
+        if expanded == "\\\n":
+            return False, f"A backslash-newline isn't allowed in {base_cmd} arguments"
         if expanded:
             return False, (
                 f"'{expanded}' outside quotes could expand into options or file "

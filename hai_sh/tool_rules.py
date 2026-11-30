@@ -23,7 +23,9 @@ _EXPANSION_CHARS = "*?[{$"
 def unquoted_expansion(segment: str) -> Optional[str]:
     """Return the first character Bash would expand in ``segment``, if any.
 
-    ``$`` counts inside double quotes too ("$X" can still start with ``-``).
+    ``$`` counts inside double quotes too ("$X" can still start with ``-``),
+    and so does a backslash-newline outside single quotes: Bash removes it
+    (``"-de\\<newline>lete"`` is ``-delete``) where shlex keeps it.
     """
     quote = None
     i, n = 0, len(segment)
@@ -34,6 +36,8 @@ def unquoted_expansion(segment: str) -> Optional[str]:
                 quote = None
         elif quote == '"':
             if ch == "\\":
+                if segment[i + 1:i + 2] == "\n":
+                    return "\\\n"  # Bash drops it, shlex keeps it
                 i += 2
                 continue
             if ch == '"':
@@ -42,6 +46,8 @@ def unquoted_expansion(segment: str) -> Optional[str]:
                 return ch
         else:
             if ch == "\\":
+                if segment[i + 1:i + 2] == "\n":
+                    return "\\\n"
                 i += 2
                 continue
             if ch in ("'", '"'):
@@ -207,6 +213,12 @@ def _check_sed(args: list[str]) -> Optional[str]:
                     return _SED_IN_PLACE
                 if letter == "f":
                     return _SED_FILE
+                if letter == "l" and not word[j + 1:]:
+                    # GNU sed's -l takes a number; BSD sed's -l takes none,
+                    # so the next word is the value only if it is a number.
+                    if i + 1 < len(args) and args[i + 1].isdigit():
+                        i += 1
+                    break
                 if letter in "el":
                     value, i = _take_value(args, i, word[j + 1:])
                     if value is None:
@@ -502,7 +514,11 @@ def _check_uniq(args: list[str]) -> Optional[str]:
                         i += 1
                     break
         else:
-            operands.append(word)
+            # With POSIXLY_CORRECT, uniq stops reading options at the first
+            # file name ("uniq in -c" writes a file named -c), so everything
+            # after it counts.
+            operands.extend(args[i:])
+            break
         i += 1
     if len(operands) >= 2:
         return "uniq with a second file name writes its output to that file"

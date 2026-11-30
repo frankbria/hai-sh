@@ -98,6 +98,10 @@ REJECTED = [
     ("uniq -f 1 in.txt out.txt", "output"),
     ("uniq - out.txt", "output"),
     ("uniq -- in.txt out.txt", "output"),
+    # POSIXLY_CORRECT: options stop at the first file name, so -c is a file
+    ("uniq in.txt -c", "output"),
+    # BSD sed's -l takes no value: the -i after it is still seen
+    ("sed -l -i '' s/a/b/ notes.txt", "in place"),
 ]
 
 ALLOWED = [
@@ -160,6 +164,9 @@ ALLOWED = [
     "uniq -f 1 notes.txt",
     "uniq --skip-fields 1 notes.txt",
     "uniq -",
+    "uniq -c -f 1 notes.txt",
+    "sed -l 80 -n p notes.txt",
+    "sed -l -n p notes.txt",
     "uniq",
 ]
 
@@ -336,3 +343,25 @@ def test_sed_scripts_the_parser_accepts_never_run_or_write():
                            capture_output=True, text=True)
         assert "sandbox" not in r.stderr, (script, r.stderr)
     assert accepted > 300
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        'find . "-de\\\nlete"',
+        "find . -de\\\nlete",
+        'sort "-\\\no" out.txt notes.txt',
+    ],
+)
+def test_backslash_newline_rejected(command):
+    # Bash drops a backslash-newline outside single quotes; shlex keeps it,
+    # so the checker would see a different word than find runs.
+    ok, why = validate_command(command)
+    assert not ok, command
+
+
+@pytest.mark.unit
+def test_backslash_newline_reason():
+    ok, why = validate_command('find . "-de\\\nlete"')
+    assert "backslash-newline" in why
