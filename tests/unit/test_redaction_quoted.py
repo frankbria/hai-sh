@@ -144,3 +144,14 @@ def test_name_inside_another_quoted_value_does_not_break_it():
 )
 def test_named_credential_quoted_value_with_spaces(text):
     _hidden(redact_sensitive_output(text), "private-tail", "short")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text",
+    ['DEPLOY_KEY="first part""private-tail" rest', "DEPLOY_KEY='first part'private-tail rest"],
+)
+def test_named_credential_concatenated_quoted_value(text):
+    out = redact_sensitive_output(text)
+    _hidden(out, "first part", "private-tail")
+    assert out.endswith(" rest")

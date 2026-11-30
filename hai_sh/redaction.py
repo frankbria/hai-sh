@@ -118,7 +118,7 @@ def redact_sensitive_output(output: str) -> str:
         # The keyword must end where the run ends (it's followed by a space,
         # ':' or '='), so a longer name still matches at the same place with
         # the same value; its first characters are just left as they are.
-        r'([A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)' + _NAME_END + r')(' + _QUOTED + r'|["\']?[a-zA-Z0-9+/=]{20,})',
+        r'([A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)' + _NAME_END + r')((?=["\'])' + _VALUE + r'|[a-zA-Z0-9+/=]{20,})',
         r'\1***CREDENTIAL_REDACTED***',
         redacted
     )
