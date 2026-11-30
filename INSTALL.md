@@ -254,7 +254,7 @@ hai --version
 
 ## Shell Integration Setup
 
-Shell integration enables the `Ctrl+X Ctrl+H` keyboard shortcut and `@hai` prefix detection, with full dual-layer output, confidence scoring, and interactive command confirmation.
+Shell integration enables the `Ctrl+X Ctrl+H` keyboard shortcut (with an optional `@hai` prefix, which works only with the shortcut, not on Enter), with full dual-layer output and confidence scoring. The suggested command lands on your prompt; press Enter to run it.
 
 ### Bash Setup
 
@@ -521,13 +521,7 @@ hai "show me the current directory"
 
 Expected: hai generates a command suggestion.
 
-### 4. Test @hai Prefix
-
-```bash
-@hai list files in current directory
-```
-
-### 5. Test Keyboard Shortcut
+### 4. Test Keyboard Shortcut
 
 1. Type in your terminal:
    ```
@@ -538,7 +532,7 @@ Expected: hai generates a command suggestion.
 
 3. hai should process the query and suggest a command
 
-### 6. Verify Configuration
+### 5. Verify Configuration
 
 ```bash
 cat ~/.hai/config.yaml
@@ -546,7 +540,7 @@ cat ~/.hai/config.yaml
 
 Ensure your provider settings are correct.
 
-### 7. Test LLM Connection
+### 6. Test LLM Connection
 
 ```bash
 # For OpenAI
@@ -557,7 +551,7 @@ ollama list
 hai "test connection"
 ```
 
-### 8. Run Integration Tests (Development Only)
+### 7. Run Integration Tests (Development Only)
 
 ```bash
 cd hai-sh

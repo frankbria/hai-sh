@@ -55,9 +55,9 @@ examples:
   hai show disk usage sorted by size
   hai compress all pdfs in current folder
 
-  # With @hai prefix (optional)
-  @hai list running docker containers
-  @hai search for python files modified today
+  # With shell integration: type a query (an @hai prefix is optional),
+  # then press Ctrl+X Ctrl+H instead of Enter
+  list running docker containers
 
   # Get help
   hai --help

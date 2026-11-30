@@ -144,8 +144,9 @@ def install_shell_integration(shell: Optional[str] = None) -> int:
     print("  source ~/.bashrc  # or source ~/.zshrc")
     print()
     print("Usage:")
-    print("  Type a query, then press Ctrl+X Ctrl+H")
-    print("  Or use the @hai prefix: @hai show me large files")
+    print("  Type a query, then press Ctrl+X Ctrl+H instead of Enter")
+    print("  An @hai prefix is optional and works only with the shortcut, not on Enter:")
+    print("    @hai show me large files   (then Ctrl+X Ctrl+H)")
     print()
     
     return 0
