@@ -305,6 +305,11 @@ execution:
   require_confirmation: false
 ```
 
+Confidence alone doesn't auto-run a command. hai also needs every command in
+it to be a pure reader (`ls`, `cat`, `wc`, `grep`, read-only `git`, …) and
+every file it names to exist; otherwise it asks first. See
+[CONFIGURATION.md](CONFIGURATION.md#when-hai-runs-a-command-without-asking).
+
 **Example configurations:**
 
 ```yaml
