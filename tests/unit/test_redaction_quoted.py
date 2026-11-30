@@ -335,3 +335,35 @@ def test_unterminated_and_escaped_quotes_stay_linear(text):
         redact_sensitive_output(text)
         best = min(best, time.perf_counter() - t0)
     assert best < 0.25
+
+
+# --- review round 10 on #132 --------------------------------------------------
+
+
+@pytest.mark.unit
+def test_nested_json_credential_key():
+    out = redact_sensitive_output('{"password":"a","metadata":{"token": "private value"}}')
+    assert "private value" not in out
+
+
+@pytest.mark.unit
+def test_bare_key_name_does_not_stop_a_value():
+    out = redact_sensitive_output("password=abc,KEY=" + LONG + " rest")
+    assert "abc" not in out and LONG not in out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text", ['password=\\"a ' * 5000, 'token=\\"\\"x ' * 5000, 'password=a\\"b ' * 5000])
+def test_escaped_quotes_outside_a_value_stay_linear(text):
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        redact_sensitive_output(text)
+        best = min(best, time.perf_counter() - t0)
+    assert best < 0.25
+
+
+@pytest.mark.unit
+def test_escaped_quote_outside_quotes_is_part_of_the_value():
+    out = redact_sensitive_output('PASSWORD=ab\\"cd rest')
+    assert "cd" not in out and out.endswith(" rest")

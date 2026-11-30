@@ -20,23 +20,26 @@ from typing import Optional
 #   so that scan can't repeat.
 _NAME_END = r'["\']?\s*[:=]\s*'
 _QUOTED = r'''(?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*')'''
-# ...but it stops before ', "token":', '&password=' and the like, so the
+# ...but it stops before ', "token":', '&password=', '{"token":' and the like, so the
 # next credential name after a value gets its own redaction instead of being
 # swallowed with its value left out. It stops only where one of the
 # _NAMED_VALUES branches below will match (otherwise it would expose what
 # follows): a password/token/secret/api-key name with a value, or an
 # upper-case NAME_KEY-style name with a quoted or 20+ character value.
 _NEXT_KEY = (
-    r'[,;&|]\s*["\']?(?:'
+    r'[,;&|{]\s*["\']?(?:'
     r'[A-Za-z0-9_-]*?(?:aws_secret_access_key|password|token|secret|api[_-]?key)'
     r'["\']?\s*[:=]\s*[^\s]'
-    r'|(?-i:[A-Z_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD))'
+    r'|(?-i:[A-Z_]+(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD))'
     # (unquoted: only if those characters run to the end of the piece,
     # since branch 11 hides no more than them)
     r'["\']?\s*[:=]\s*(?:["\']|[a-zA-Z0-9+/=]{20,}(?![^\s,;&|"\'\]}]))'
     r')'
 )
-_VALUE = r'(?:' + _QUOTED + r'|(?!' + _NEXT_KEY + r')[^\s\n])+'
+# A backslash outside quotes escapes the next character, as in the shell, so
+# an escaped quote never starts a quoted piece (otherwise a line of \"
+# could start a failing scan to the end of the line at every quote).
+_VALUE = r'(?:' + _QUOTED + r'|\\[^\s]|(?!' + _NEXT_KEY + r')[^\s\n])+'
 
 # Patterns 4, 6-9 and 11 in one pass, so the leftmost name wins: a name
 # inside another's quoted value ({"token": "... password=x"},
