@@ -30,7 +30,9 @@ _NEXT_KEY = (
     r'[A-Za-z0-9_-]*?(?:aws_secret_access_key|password|token|secret|api[_-]?key)'
     r'["\']?\s*[:=]\s*[^\s]'
     r'|(?-i:[A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD))'
-    r'["\']?\s*[:=]\s*(?:["\']|[a-zA-Z0-9+/=]{20})'
+    # (unquoted: only if those characters run to the end of the piece,
+    # since branch 11 hides no more than them)
+    r'["\']?\s*[:=]\s*(?:["\']|[a-zA-Z0-9+/=]{20,}(?![^\s,;&|"\'\]}]))'
     r')'
 )
 _VALUE = r'(?:' + _QUOTED + r'|(?!' + _NEXT_KEY + r')[^\s\n])+'
