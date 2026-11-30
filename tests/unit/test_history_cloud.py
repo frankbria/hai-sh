@@ -247,3 +247,19 @@ def test_privacy_warning_for_remote_ollama(opted_in):
     # Ollama on this machine: no warning, as before
     assert check_privacy_risks("ollama", {"providers": {"ollama": {"base_url": "http://localhost:11434"}}}) == (False, [])
     assert check_privacy_risks("ollama", {}) == (False, [])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("opted_in", [False, True])
+def test_cloud_offer_lists_recent_commands_only_when_they_are_sent(opted_in, capsys, monkeypatch):
+    from hai_sh import model_flow
+
+    config = {
+        "context": {"include_history_for_cloud": opted_in},
+        "providers": {"openai": {"api_key": "x", "model": "gpt-4o-mini"}},
+    }
+    monkeypatch.setattr(model_flow.m, "configured_cloud_providers", lambda c: [("openai", {})])
+    monkeypatch.setattr(model_flow, "ask", lambda *a, **k: "n")
+    assert model_flow.offer_cloud(config) is None
+    out = capsys.readouterr().out
+    assert ("recent commands" in out) is opted_in

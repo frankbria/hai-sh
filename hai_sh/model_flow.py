@@ -301,11 +301,17 @@ def offer_cloud(config: Dict[str, Any]) -> Optional[ProviderChoice]:
     """
     from hai_sh.providers import get_provider
 
+    from hai_sh.prompt import history_allowed_for
+
     for name, section in m.configured_cloud_providers(config):
         label = _CLOUD_NAMES.get(name, name)
+        # Shell history goes along only if the user opted in (#107)
+        sent = "current directory, file names, git state"
+        if history_allowed_for({**config, "provider": name}):
+            sent += ", recent commands"
         print()
         print(f"You have {label} set up. Using it sends your question and shell context")
-        print("(current directory, file names, git state, recent commands) to")
+        print(f"({sent}) to")
         print(f"{label}'s servers instead of keeping it on this machine.")
         if ask(f"Use {label} for this question only?", "yN") != "y":
             continue
