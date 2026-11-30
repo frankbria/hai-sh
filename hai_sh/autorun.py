@@ -32,22 +32,44 @@ PURE_READERS = frozenset({
 # Commands whose operands are not files.
 NO_FILE_OPERANDS = frozenset({"pwd", "whoami", "date", "ps", "echo", "printf"})
 
-# Short options that take a value (as the rest of the word or the next word),
-# so the value isn't mistaken for a file name.
+# Per command: short options that take a value (as the rest of the word or
+# the next word), split into values that are files (checked like operands)
+# and other values (skipped).
 _VALUE_LETTERS = {
     "head": "nc",
     "tail": "ncs",
-    "grep": "efmABCdD",
+    "grep": "emABCdD",
     "ls": "IwT",
     "du": "dBt",
     "df": "Bt",
     "stat": "c",
-    "file": "mFPe",
-    "date": "dfrI",
+    "file": "FPe",
+    "date": "dI",
+}
+_FILE_LETTERS = {
+    "grep": "f",
+    "du": "X",
+    "file": "fm",
+    "date": "fr",
+}
+# Long options whose value is a file (--opt=FILE or --opt FILE), and long
+# options that take another value as the next word.
+_FILE_LONG = {
+    "grep": ("--file",),
+    "wc": ("--files0-from",),
+    "du": ("--files0-from", "--exclude-from"),
+    "file": ("--files-from", "--magic-file"),
+    "date": ("--file", "--reference"),
+}
+_VALUE_LONG = {
+    "head": ("--lines", "--bytes"),
+    "tail": ("--lines", "--bytes", "--sleep-interval", "--pid", "--max-unchanged-stats"),
+    "grep": ("--regexp", "--max-count", "--after-context", "--before-context", "--context"),
 }
 
 # grep options that supply the pattern, so the first operand is a file.
-_GREP_PATTERN_OPTIONS = ("-e", "-f", "--regexp", "--file")
+_GREP_PATTERN_LETTERS = "ef"
+_GREP_PATTERN_LONG = ("--regexp", "--file")
 
 # Options that make a reader write or change something.
 _WRITING_OPTIONS = {
@@ -119,7 +141,7 @@ def _check_segment(segment: str, cwd: str) -> tuple[bool, Optional[str]]:
         return False, f"'{base}' can change files or run programs, so hai asks first"
 
     if base == "git":
-        return _check_git(args, cwd)
+        return _check_git(args, cwd, _unquoted_words(segment))
 
     for option in _WRITING_OPTIONS.get(base, ()):
         if any(a == option or a.startswith(option + "=") for a in args):
@@ -127,18 +149,15 @@ def _check_segment(segment: str, cwd: str) -> tuple[bool, Optional[str]]:
         if not option.startswith("--") and _in_short_cluster(base, args, option[1]):
             return False, f"'{base} {option}' changes something, so hai asks first"
 
+    operands, option_files, pattern_given = _parse_args(base, args)
     if base in NO_FILE_OPERANDS:
-        return True, None
-
-    operands = _operands(base, args)
-    if base == "grep" and not any(
-        a.startswith(_GREP_PATTERN_OPTIONS) for a in args
-    ):
+        operands = []
+    elif base == "grep" and not pattern_given:
         operands = operands[1:]  # the first operand is the pattern
-    return _check_exist(operands, cwd)
+    return _check_exist(option_files + operands, cwd, _unquoted_words(segment))
 
 
-def _check_git(args: list[str], cwd: str) -> tuple[bool, Optional[str]]:
+def _check_git(args: list[str], cwd: str, unquoted: set[str]) -> tuple[bool, Optional[str]]:
     if not args or args[0] not in READ_ONLY_GIT:
         sub = args[0] if args else ""
         return False, f"'git {sub}' can change the repository, so hai asks first"
@@ -154,13 +173,13 @@ def _check_git(args: list[str], cwd: str) -> tuple[bool, Optional[str]]:
 
     # Only paths after -- are known to be files (others may be refs).
     if "--" in rest:
-        return _check_exist(rest[rest.index("--") + 1:], cwd)
+        return _check_exist(rest[rest.index("--") + 1:], cwd, unquoted)
     return True, None
 
 
 def _in_short_cluster(base: str, args: list[str], letter: str) -> bool:
     """True if ``-letter`` appears in a short-option cluster like ``-us``."""
-    values = _VALUE_LETTERS.get(base, "")
+    values = _VALUE_LETTERS.get(base, "") + _FILE_LETTERS.get(base, "")
     for a in args:
         if a == "--":
             break
@@ -174,15 +193,29 @@ def _in_short_cluster(base: str, args: list[str], letter: str) -> bool:
     return False
 
 
-def _operands(base: str, args: list[str]) -> list[str]:
-    """The non-option words, skipping the values of options that take one."""
+def _parse_args(base: str, args: list[str]) -> tuple[list[str], list[str], bool]:
+    """
+    Split ``args`` into operands and files named through options.
+
+    Returns:
+        (operands, files given as option values, whether grep's pattern was
+        given through an option)
+    """
     values = _VALUE_LETTERS.get(base, "")
-    operands = []
-    skip_next = False
+    file_letters = _FILE_LETTERS.get(base, "")
+    file_long = _FILE_LONG.get(base, ())
+    value_long = _VALUE_LONG.get(base, ())
+    operands: list[str] = []
+    option_files: list[str] = []
+    pattern_given = False
+    pending: Optional[str] = None  # "file" or "value": what the next word is
     only_operands = False
+
     for a in args:
-        if skip_next:
-            skip_next = False
+        if pending:
+            if pending == "file":
+                option_files.append(a)
+            pending = None
             continue
         if only_operands or a == "-" or not a.startswith("-"):
             operands.append(a)
@@ -191,15 +224,41 @@ def _operands(base: str, args: list[str]) -> list[str]:
             only_operands = True
             continue
         if a.startswith("--"):
-            continue  # --opt or --opt=value
+            name, eq, value = a.partition("=")
+            if base == "grep" and name in _GREP_PATTERN_LONG:
+                pattern_given = True
+            if name in file_long:
+                if eq:
+                    option_files.append(value)
+                else:
+                    pending = "file"
+            elif name in value_long and not eq:
+                pending = "value"
+            continue
         for i, ch in enumerate(a[1:], start=1):
-            if ch in values:
-                skip_next = i == len(a) - 1  # value is the next word
+            if base == "grep" and ch in _GREP_PATTERN_LETTERS:
+                pattern_given = True
+            if ch in file_letters or ch in values:
+                rest = a[i + 1:]
+                kind = "file" if ch in file_letters else "value"
+                if rest:
+                    if kind == "file":
+                        option_files.append(rest)
+                else:
+                    pending = kind
                 break
-    return operands
+    return operands, option_files, pattern_given
 
 
-def _check_exist(paths: list[str], cwd: str) -> tuple[bool, Optional[str]]:
+def _unquoted_words(segment: str) -> set[str]:
+    """Words of ``segment`` written with no quotes or backslashes."""
+    return {w for w in segment.split() if not any(c in w for c in "'\"\\")}
+
+
+def _check_exist(
+    paths: list[str], cwd: str, unquoted: set[str]
+) -> tuple[bool, Optional[str]]:
+    """Every path must exist (following symlinks); unquoted globs must match."""
     for p in paths:
         if p == "-":
             continue  # stdin
@@ -207,9 +266,9 @@ def _check_exist(paths: list[str], cwd: str) -> tuple[bool, Optional[str]]:
             return False, f"'{p}' depends on a variable, so hai can't check it exists"
         path = os.path.expanduser(p)
         full = os.path.join(cwd, path)
-        if _GLOB_CHARS & set(path):
+        if _GLOB_CHARS & set(path) and p in unquoted:
             if not glob.glob(full):
                 return False, f"nothing matches '{p}'"
-        elif not os.path.lexists(full):
+        elif not os.path.exists(full):
             return False, f"'{p}' doesn't exist"
     return True, None

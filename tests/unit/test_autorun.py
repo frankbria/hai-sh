@@ -67,6 +67,16 @@ RUNS = [
     "date -u -d tomorrow",
     "date -ud tomorrow",
     "grep -- -x app.log",
+    "grep -ie error app.log",
+    "grep -f app.log README",
+    "grep --file=app.log README",
+    "grep --regexp ERROR app.log",
+    "wc --files0-from=README",
+    "file -f README",
+    "date -r README",
+    "date --reference=README",
+    "head --lines 3 app.log",
+    "ls src/*.py | wc -l",
 ]
 
 
@@ -121,6 +131,20 @@ ASKS = [
     ("file -C -m magic", "file"),
     ("date -us 2020-01-01", "date"),
     ("cat -- missing", "missing"),
+    # files given through options must exist too
+    ("grep -f missing app.log", "missing"),
+    ("grep --file=missing app.log", "missing"),
+    ("grep -ie ERROR missing.log", "missing.log"),
+    ("grep -e ERROR -- missing.log", "missing.log"),
+    ("wc --files0-from=missing.list", "missing.list"),
+    ("du --files0-from missing.list", "missing.list"),
+    ("file -fnames.txt", "names.txt"),
+    ("file -m missing.mgc README", "missing.mgc"),
+    ("date -r missing", "missing"),
+    # a quoted or escaped glob is literal in Bash
+    ("cat '*.log'", "*.log"),
+    ('cat "src/*.py"', "src/*.py"),
+    (r"cat \*.log", "*.log"),
     # one non-reader segment makes the chain ask
     ("ps aux | sort -o out.txt", "sort"),
     ("git status && git fetch", "fetch"),
@@ -161,3 +185,17 @@ def test_defaults_to_current_directory(workdir, monkeypatch):
 @pytest.mark.unit
 def test_empty_command():
     assert auto_run_check("")[0] is False
+
+
+@pytest.mark.unit
+def test_dangling_symlink_asks(workdir):
+    (workdir / "latest.log").symlink_to(workdir / "rotated.log")
+    ok, why = auto_run_check("cat latest.log", cwd=str(workdir))
+    assert not ok
+    assert "latest.log" in why
+
+
+@pytest.mark.unit
+def test_literal_glob_name_that_exists_runs(workdir):
+    (workdir / "*.log").write_text("x")
+    assert auto_run_check("cat '*.log'", cwd=str(workdir))[0] is True
