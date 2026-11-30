@@ -145,6 +145,13 @@ ASKS = [
     ("cat '*.log'", "*.log"),
     ('cat "src/*.py"', "src/*.py"),
     (r"cat \*.log", "*.log"),
+    # a quoted ~ is literal
+    ("ls '~'", "~"),
+    ('cat "~/x"', "~/x"),
+    # an expansion could turn into a writing option
+    ("date $OPT", "$OPT"),
+    ('date "$OPT"', "$OPT"),
+    ("file $X README", "$X"),
     # one non-reader segment makes the chain ask
     ("ps aux | sort -o out.txt", "sort"),
     ("git status && git fetch", "fetch"),

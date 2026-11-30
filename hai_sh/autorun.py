@@ -143,6 +143,11 @@ def _check_segment(segment: str, cwd: str) -> tuple[bool, Optional[str]]:
     if base == "git":
         return _check_git(args, cwd, _unquoted_words(segment))
 
+    if base in _WRITING_OPTIONS:
+        for a in args:
+            if "$" in a or "`" in a:
+                # It could expand to one of the writing options below.
+                return False, f"'{a}' depends on a variable, so hai can't check what '{base}' will do"
     for option in _WRITING_OPTIONS.get(base, ()):
         if any(a == option or a.startswith(option + "=") for a in args):
             return False, f"'{base} {option}' changes something, so hai asks first"
@@ -264,7 +269,8 @@ def _check_exist(
             continue  # stdin
         if "$" in p or "`" in p:
             return False, f"'{p}' depends on a variable, so hai can't check it exists"
-        path = os.path.expanduser(p)
+        # Bash expands ~ only when it isn't quoted.
+        path = os.path.expanduser(p) if p in unquoted else p
         full = os.path.join(cwd, path)
         if _GLOB_CHARS & set(path) and p in unquoted:
             if not glob.glob(full):
