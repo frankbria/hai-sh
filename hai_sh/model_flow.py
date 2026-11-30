@@ -307,7 +307,9 @@ def offer_cloud(config: Dict[str, Any]) -> Optional[ProviderChoice]:
         label = _CLOUD_NAMES.get(name, name)
         # Shell history goes along only if the user opted in (#107)
         sent = "current directory, file names, git state"
-        if history_allowed_for({**config, "provider": name}):
+        if (config.get("context") or {}).get("include_history", True) and history_allowed_for(
+            {**config, "provider": name}
+        ):
             sent += ", recent commands"
         print()
         print(f"You have {label} set up. Using it sends your question and shell context")

@@ -263,3 +263,14 @@ def test_cloud_offer_lists_recent_commands_only_when_they_are_sent(opted_in, cap
     assert model_flow.offer_cloud(config) is None
     out = capsys.readouterr().out
     assert ("recent commands" in out) is opted_in
+
+
+@pytest.mark.unit
+def test_cloud_offer_respects_include_history_false(capsys, monkeypatch):
+    from hai_sh import model_flow
+
+    config = {"context": {"include_history": False, "include_history_for_cloud": True}}
+    monkeypatch.setattr(model_flow.m, "configured_cloud_providers", lambda c: [("openai", {})])
+    monkeypatch.setattr(model_flow, "ask", lambda *a, **k: "n")
+    model_flow.offer_cloud(config)
+    assert "recent commands" not in capsys.readouterr().out
