@@ -114,13 +114,20 @@ def test_collect_context_reuses_git_context_and_is_faster(sample_git_repo, monke
 
     t0 = time.perf_counter()
     first = collect_context(config=config, query="git status")
-    t1 = time.perf_counter()
-    second = collect_context(config=config, query="git status")
-    t2 = time.perf_counter()
+    first_s = time.perf_counter() - t0
+    # Best of five cached calls: a shared CI runner can stall one call (a
+    # macOS py3.9 job once took 170 ms for a cached call after a 22 ms first
+    # one), but not all five, while a cache that doesn't work makes every
+    # call as slow as the first.
+    cached_s = []
+    for _ in range(5):
+        t1 = time.perf_counter()
+        second = collect_context(config=config, query="git status")
+        cached_s.append(time.perf_counter() - t1)
+        assert first["git"] == second["git"]
 
-    assert first["git"] == second["git"]
     assert len(calls) == 1
-    assert (t2 - t1) < (t1 - t0)
+    assert min(cached_s) < first_s
 
     (sample_git_repo / "README.md").write_text("changed")
     _git(sample_git_repo, "add", "README.md")

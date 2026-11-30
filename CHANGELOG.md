@@ -188,6 +188,16 @@ Not yet published to PyPI.
   troubleshooting covers session memory, aliases, the git cache, the
   context-window warning and config warnings.
 
+- **Pipes and `&&` pass command validation** (#93) when every command in the
+  chain passes the allow-list on its own: `ps aux | grep python`,
+  `git status && git log -1`. A quoted `|` is no longer read as a pipe
+  (`grep -E 'WARN|ERROR' app.log`). `||`, `;`, redirects and write commands
+  stay blocked, and so do a background `&`, `|&` and a newline between
+  commands, which slipped past before. Dev tools (`python`, `node`, `pip`,
+  `uv`, …) may not follow a `|`, and `awk`/`sed` after a `|` may not load a
+  program file. On the Nov 27 eval answers, gemma4:e2b's
+  correct-but-blocked commands drop from 31 to 26.
+
 ### Fixed
 
 - **Session memory is kept for follow-ups** (found by #54's integration

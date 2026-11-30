@@ -25,6 +25,7 @@ Complete guide for configuring hai-sh to work with your preferred LLM provider a
 - [Example Configurations](#example-configurations)
   - [Provider Fallback Chain Configuration](#provider-fallback-chain-configuration)
 - [Security Best Practices](#security-best-practices)
+  - [Command validation](#command-validation)
 - [Configuration Validation](#configuration-validation)
 - [Troubleshooting](#troubleshooting)
 
@@ -1517,6 +1518,33 @@ chmod 700 ~/.hai
 ls -lad ~/.hai
 # Should show: drwx------ (owner only)
 ```
+
+### Command validation
+
+hai checks every suggested command before showing it. These rules are not
+configurable:
+
+- **Allow-list.** Only read-only commands are allowed: `ls`, `cat`, `head`,
+  `tail`, `less`, `more`, `file`, `stat`, `wc`, `grep`, `find`, `pwd`,
+  `whoami`, `date`, `uptime`, `df`, `du`, `ps`, `top`, `free`, `awk`, `sed`,
+  `cut`, `sort`, `uniq`, `tr`, `echo`, `printf`, the dev tools `python`,
+  `python3`, `node`, `npm`, `pytest`, `pip`, `uv`, `poetry` (no `-c`), and
+  the git subcommands `status`, `diff`, `log`, `show`, `branch`,
+  `rev-parse`, `config`, `remote`, `fetch`.
+- **Pipes and `&&` are allowed when every command in the chain passes the
+  allow-list on its own.** `ps aux | grep python` and
+  `git status && git log -1` pass; `ls | xargs rm` and
+  `git status && git checkout main` don't. A `|` or `&` inside quotes is
+  text (`grep -E 'WARN|ERROR' app.log` is one command). The dev tools above
+  may start a chain but not follow a `|`, since `echo code | python3` would
+  run the piped text as a program; for the same reason `awk` and `sed`
+  after a `|` may not load their program from a file (`awk -f -`,
+  `sed -f script.sed`); inline programs are fine.
+- **Still blocked:** `||`, `;`, a background `&`, `|&`, a newline between
+  commands, `<`/`>` redirects, `$(...)`, backticks, `${...}`, `$'...'` quoting,
+  and every command not on the allow-list (`mkdir`, `mv`, `tar`,
+  `git checkout`, …). A `|` or `&&` after an unquoted `#` is part of a
+  comment and doesn't split the chain.
 
 ---
 
