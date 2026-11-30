@@ -434,3 +434,64 @@ def test_round_14_cases(text, hidden):
     for piece in hidden:
         assert piece not in out, out
     assert out.endswith(" rest")
+
+
+# --- never less than before ----------------------------------------------------
+
+import random  # noqa: E402
+import re  # noqa: E402
+
+# The named-value patterns as they were before #106, applied in their old
+# order: the oracle for "nothing that was hidden is shown now".
+_OLD = [
+    (r"(aws_secret_access_key\s*[:=]\s*)[^\s\n]+", re.IGNORECASE),
+    (r"(password\s*[:=]\s*)[^\s\n]+", re.IGNORECASE),
+    (r"(token\s*[:=]\s*)[^\s\n]+", re.IGNORECASE),
+    (r"(secret\s*[:=]\s*)[^\s\n]+", re.IGNORECASE),
+    (r"(api[_-]?key\s*[:=]\s*)[^\s\n]+", re.IGNORECASE),
+    (r"([A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)\s*[:=]\s*)([a-zA-Z0-9+/=]{20,})", 0),
+]
+
+
+def _old_named(text):
+    for pattern, flags in _OLD:
+        text = re.sub(pattern, r"\1#", text, flags=flags)
+    return text
+
+
+_PIECES = [
+    "password", "token", "secret", "api_key", "PASSWORD", "DEPLOY_KEY", "MY_TOKEN", "db_", "abc.",
+    "=", ":", ": ", " ", ",", ";", "&", "|", "{", "}", "]", "/", '"', "'", "\\", "\\ ", "\n",
+    LONG, "x", "y z",
+]
+
+
+@pytest.mark.unit
+def test_nothing_hidden_before_is_shown_now():
+    rng = random.Random(1062)
+    for _ in range(4000):
+        parts = [rng.choice(_PIECES) for _ in range(rng.randint(1, 14))]
+        # Unique sentinels mark the characters whose fate we check.
+        sentinels = [f"Q{i}Q" for i in range(4)]
+        for s in sentinels:
+            parts.insert(rng.randint(0, len(parts)), s)
+        text = "".join(parts)
+        before = _old_named(text)
+        after = redact_sensitive_output(text)
+        for s in sentinels:
+            if s not in before:
+                assert s not in after, (text, before, after)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text, hidden",
+    [
+        ("token=expired/db_password: sample-secret", ["expired", "sample-secret"]),
+        ("password=abc,DEPLOY_KEY=" + LONG + "]private-tail rest", ["abc", LONG, "private-tail"]),
+    ],
+)
+def test_round_15_cases(text, hidden):
+    out = redact_sensitive_output(text)
+    for piece in hidden:
+        assert piece not in out, out

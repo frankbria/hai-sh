@@ -84,11 +84,52 @@ _NAMED_MARKERS = {
 }
 
 
-def _named_value_marker(m: "re.Match[str]") -> str:
+# The named-value patterns as they were before #106 (first word after the
+# name). Their values are hidden too, so nothing they hid is ever shown:
+# _NAMED_VALUES only adds to them (quoted values, JSON keys).
+_FIRST_WORD_VALUES = [
+    (re.compile(r'(aws_secret_access_key\s*[:=]\s*)[^\s\n]+', re.IGNORECASE),
+     "***AWS_SECRET_REDACTED***"),
+    (re.compile(r'(password\s*[:=]\s*)[^\s\n]+', re.IGNORECASE), "***PASSWORD_REDACTED***"),
+    (re.compile(r'(token\s*[:=]\s*)[^\s\n]+', re.IGNORECASE), "***TOKEN_REDACTED***"),
+    (re.compile(r'(secret\s*[:=]\s*)[^\s\n]+', re.IGNORECASE), "***SECRET_REDACTED***"),
+    (re.compile(r'(api[_-]?key\s*[:=]\s*)[^\s\n]+', re.IGNORECASE), "***API_KEY_REDACTED***"),
+    # (The old NAME_KEY pattern isn't repeated here: _NAMED_VALUES's generic
+    # branch contains it unchanged, and running it twice doubled the cost on
+    # long upper-case runs.)
+]
+
+
+def _named_value_span(m: "re.Match[str]") -> tuple[int, int, str]:
     if m.group("named") is None:
-        return m.group("generic") + "***CREDENTIAL_REDACTED***"
+        return m.end("generic"), m.end(), "***CREDENTIAL_REDACTED***"
     name = m.group("name").lower()
-    return m.group("named") + _NAMED_MARKERS.get(name, "***API_KEY_REDACTED***")
+    return m.end("named"), m.end(), _NAMED_MARKERS.get(name, "***API_KEY_REDACTED***")
+
+
+def _redact_named_values(text: str) -> str:
+    """Hide every value span found by _NAMED_VALUES or the first-word
+    patterns; overlapping spans become one, marked by the earliest one."""
+    spans = [_named_value_span(m) for m in _NAMED_VALUES.finditer(text)]
+    for pattern, marker in _FIRST_WORD_VALUES:
+        spans.extend((m.end(1), m.end(), marker) for m in pattern.finditer(text))
+    if not spans:
+        return text
+    # Earliest start first; for the same start, the longest span (stable, so
+    # a _NAMED_VALUES marker wins a tie).
+    spans.sort(key=lambda span: (span[0], -span[1]))
+    parts = []
+    copied = 0
+    start, end, marker = spans[0]
+    for s, e, m in spans[1:]:
+        if s < end:
+            end = max(end, e)
+            continue
+        parts += [text[copied:start], marker]
+        copied = end
+        start, end, marker = s, e, m
+    parts += [text[copied:start], marker, text[end:]]
+    return "".join(parts)
 
 
 def redact_sensitive_output(output: str) -> str:
@@ -160,7 +201,7 @@ def redact_sensitive_output(output: str) -> str:
     # so non-ASCII output always takes the pass.)
     lowered = redacted.lower()
     if not redacted.isascii() or any(word in lowered for word in _NAMED_VALUE_WORDS):
-        redacted = _NAMED_VALUES.sub(_named_value_marker, redacted)
+        redacted = _redact_named_values(redacted)
 
     # Pattern 12: GitHub tokens (ghp_, gho_, ghu_, ghs_, ghr_)
     redacted = re.sub(

@@ -217,8 +217,8 @@ Not yet published to PyPI.
   closing quote after the name, and the value runs like a shell word:
   quoted pieces (within one line; `\"` escapes allowed) and other characters up to whitespace outside quotes, so
   `PASSWORD="first"second` is one value. A value is never cut shorter than
-  before, except where the next credential name starts (`,"token": …`,
-  `&password=…`), which gets its own redaction. Private-key blocks are now
+  before: the old first-word patterns still run, and their spans are
+  hidden together with the new ones. Private-key blocks are now
   found in linear time too (many `-----BEGIN` lines with no `-----END` used
   to rescan the rest of the output from each one).
 
