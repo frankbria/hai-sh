@@ -12,13 +12,14 @@ from typing import Optional
 # - the name may be followed by a closing quote, as in a JSON key
 #   ("password": ...) or a quoted YAML/dict key;
 # - the value runs like a shell word: quoted pieces (double quotes may hold
-#   \" escapes; each piece one line, at most 1024 characters) and other
-#   non-space characters, until whitespace outside a quoted piece. So
+#   \" escapes; each piece within one line) and other non-space
+#   characters, until whitespace outside a quoted piece. So
 #   PASSWORD="first"second is one value, and the value is never shorter
-#   than the old first-word form ([^\s]+). The bound keeps a line full of
-#   unterminated quotes linear.
+#   than the old first-word form ([^\s]+). This stays linear: a quoted
+#   piece that finds no closing quote starts at the last quote of its line,
+#   so that scan can't repeat.
 _NAME_END = r'["\']?\s*[:=]\s*'
-_QUOTED = r'''(?:"(?:[^"\\\n]|\\.){0,1024}"|'[^'\n]{0,1024}')'''
+_QUOTED = r'''(?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*')'''
 # ...but it stops before ', "token":', '&password=' and the like, so the
 # next credential name after a value gets its own redaction instead of being
 # swallowed with its value left out. It stops only where one of the
@@ -29,7 +30,7 @@ _NEXT_KEY = (
     r'[,;&|]\s*["\']?(?:'
     r'[A-Za-z0-9_-]*?(?:aws_secret_access_key|password|token|secret|api[_-]?key)'
     r'["\']?\s*[:=]\s*[^\s]'
-    r'|(?-i:[A-Z_]{1,64}(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD))'
+    r'|(?-i:[A-Z_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD))'
     # (unquoted: only if those characters run to the end of the piece,
     # since branch 11 hides no more than them)
     r'["\']?\s*[:=]\s*(?:["\']|[a-zA-Z0-9+/=]{20,}(?![^\s,;&|"\'\]}]))'

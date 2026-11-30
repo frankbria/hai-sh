@@ -298,3 +298,40 @@ def test_next_generic_key_whose_value_runs_on():
     out = redact_sensitive_output("password=abc,DEPLOY_KEY=" + LONG + "-private-tail rest")
     assert "private" not in out and LONG not in out
     assert out.endswith(" rest")
+
+
+# --- review round 9 on #132 ---------------------------------------------------
+
+
+@pytest.mark.unit
+def test_long_quoted_value_is_fully_hidden():
+    out = redact_sensitive_output('{"password":"prefix ' + "x" * 1025 + ' private-tail"} rest')
+    assert "x" * 10 not in out and "private-tail" not in out
+    assert out.endswith(" rest")
+
+
+@pytest.mark.unit
+def test_next_generic_key_with_a_long_prefix():
+    out = redact_sensitive_output('{"password":"a","' + "A" * 65 + '_KEY": "private tail"}')
+    assert "private" not in out and "tail" not in out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text",
+    [
+        'password="a ' * 5000,
+        "password='" * 3000 + 'password="' * 3000,
+        'token="\\' * 15000,
+        ('password="a b' + "'") * 4000,
+        ('password="\\"' + "x ") * 5000,
+        'password="' + "a" * 60000,
+    ],
+)
+def test_unterminated_and_escaped_quotes_stay_linear(text):
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        redact_sensitive_output(text)
+        best = min(best, time.perf_counter() - t0)
+    assert best < 0.25

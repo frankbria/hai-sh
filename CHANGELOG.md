@@ -215,8 +215,7 @@ Not yet published to PyPI.
   closing quote of the key sat before the `:`). The password, token, secret,
   API key, `aws_secret_access_key` and `NAME_KEY=` patterns now accept a
   closing quote after the name, and the value runs like a shell word:
-  quoted pieces (one line, up to 1024 characters each; `\"` escapes
-  allowed) and other characters up to whitespace outside quotes, so
+  quoted pieces (within one line; `\"` escapes allowed) and other characters up to whitespace outside quotes, so
   `PASSWORD="first"second` is one value. A value is never cut shorter than
   before.
 
