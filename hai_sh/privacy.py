@@ -44,6 +44,16 @@ def check_privacy_risks(provider_name: str, config: Optional[dict] = None) -> tu
                 warnings.append(
                     "   Your commands and context will be sent to third-party servers."
                 )
+                if config.get("context", {}).get("include_history_for_cloud", False):
+                    warnings.append(
+                        "   Your recent shell history is sent too "
+                        "(context.include_history_for_cloud: true)."
+                    )
+                else:
+                    warnings.append(
+                        "   Shell history isn't sent to cloud providers unless you set "
+                        "context.include_history_for_cloud: true."
+                    )
                 warnings.append(
                     "   Set privacy.prefer_local_llm=false in config to disable this warning."
                 )

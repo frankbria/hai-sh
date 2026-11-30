@@ -1572,6 +1572,27 @@ def run_collectors(
     return results, report
 
 
+# Providers that run on this machine. Any other provider (OpenAI, Anthropic,
+# or one added later) counts as cloud.
+LOCAL_PROVIDERS = frozenset({"ollama"})
+
+
+def history_allowed_for(config: Optional[dict[str, Any]]) -> bool:
+    """
+    Whether shell history may go into the prompt for ``config["provider"]``.
+
+    Local providers (Ollama) always may. Cloud providers only when the user
+    opted in with ``context.include_history_for_cloud`` (default off, #107):
+    a text filter can't catch every secret a shell command can hold, and
+    the risk is a secret leaving the machine. The credential filter still
+    applies either way.
+    """
+    config = config or {}
+    if config.get("provider", "ollama") in LOCAL_PROVIDERS:
+        return True
+    return bool(config.get("context", {}).get("include_history_for_cloud", False))
+
+
 def collect_context(
     config: Optional[dict[str, Any]] = None,
     query: str = "",
@@ -1604,7 +1625,7 @@ def collect_context(
     context_config = config.get("context", {})
 
     # Extract settings with defaults
-    include_history = context_config.get("include_history", True)
+    include_history = context_config.get("include_history", True) and history_allowed_for(config)
     history_length = context_config.get("history_length", 10)
     include_env = context_config.get("include_env_vars", True)
     include_git = context_config.get("include_git_state", True)

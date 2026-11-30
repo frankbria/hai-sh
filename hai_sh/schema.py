@@ -221,6 +221,13 @@ class ContextConfig(BaseModel):
         default=True,
         description="Include command history in context",
     )
+    include_history_for_cloud: bool = Field(
+        default=False,
+        description=(
+            "Also send shell history to cloud providers (OpenAI, Anthropic). "
+            "Local Ollama gets it whenever include_history is on."
+        ),
+    )
     history_length: int = Field(
         default=10,
         description="Number of recent commands to include",

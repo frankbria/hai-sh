@@ -701,6 +701,7 @@ Configure what contextual information hai includes when generating commands.
 ```yaml
 context:
   include_history: true       # Include command history
+  include_history_for_cloud: false  # ...for OpenAI/Anthropic too
   history_length: 10          # Number of recent commands
   include_env_vars: true      # Include environment variables
   include_git_state: true     # Include git repository state
@@ -733,7 +734,35 @@ Recent commands:
 - Helps LLM understand what you're doing
 - Enables follow-up commands ("do that again")
 
-**Privacy note**: Only the last N commands are included, and sensitive commands can be filtered.
+**Privacy note**: Only the last N commands are included, and commands that
+look like they hold a credential are dropped. Cloud providers get history
+only if you opt in with `include_history_for_cloud` (below).
+
+---
+
+### `include_history_for_cloud`
+
+**Type**: `boolean`
+**Default**: `false`
+
+Whether shell history also goes to **cloud** providers (OpenAI, Anthropic).
+Local Ollama gets history whenever `include_history` is on; this setting
+doesn't change that.
+
+```yaml
+context:
+  include_history: true
+  include_history_for_cloud: true   # opt in for OpenAI/Anthropic
+```
+
+It's off by default because a shell command can hide a secret in ways a
+text filter can't follow (`$(...)`, variables, aliases, heredocs), and with
+a cloud provider that secret would leave your machine. When you turn it on,
+history still goes through the same credential filter as for Ollama.
+`include_history: false` turns history off for every provider. Any provider
+other than Ollama counts as cloud. If hai switches to a cloud provider
+partway through a request (for example after a missing Ollama model), the
+history is dropped before the request is sent.
 
 ---
 
