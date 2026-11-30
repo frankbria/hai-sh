@@ -367,3 +367,17 @@ def test_escaped_quotes_outside_a_value_stay_linear(text):
 def test_escaped_quote_outside_quotes_is_part_of_the_value():
     out = redact_sensitive_output('PASSWORD=ab\\"cd rest')
     assert "cd" not in out and out.endswith(" rest")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text, hidden",
+    [
+        ('{"token":"sample","db.password": "private value"}', ["sample", "private value"]),
+        ('password=abc,DEPLOY_KEY=' + LONG + '"private tail" rest', ["abc", LONG, "private tail"]),
+    ],
+)
+def test_round_11_cases(text, hidden):
+    out = redact_sensitive_output(text)
+    for piece in hidden:
+        assert piece not in out, out
