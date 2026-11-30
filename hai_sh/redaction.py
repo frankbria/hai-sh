@@ -211,12 +211,14 @@ def _redact_connection_strings(text: str, kind: str) -> str:
         at = text.find('@', m.end())
         if at == -1:
             break  # no '@' anywhere after: no later scheme can match either
-        host = _HOST_PART.match(text, at + 1)
-        if at == m.end() or not host:
+        # Check the cheap failures before matching the host part, so a
+        # rejected scheme never scans ahead ('postgres://@' * n).
+        if at == m.end() or at + 1 >= len(text) or text[at + 1].isspace():
             # Every scheme before this '@' would stop at it and fail the
             # same way ('://@', or '@' followed by whitespace or the end).
             search_from = at + 1
             continue
+        host = _HOST_PART.match(text, at + 1)
         parts.append(text[copied:m.start()])
         parts.append(replacement)
         copied = search_from = host.end()

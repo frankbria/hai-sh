@@ -27,7 +27,7 @@ ORIGINAL = {
 PIECES = [
     "postgres://", "postgresql://", "postgres", "mongodb://", "mongodb+srv://",
     "mongodb", "://", "@", "@@", " ", "\n", "\t", "u:p", "user", "host:5432/db",
-    "x", "é", " ", "sk-",
+    "x", "é", "\u2003", "\x1c", "\x85", "\xa0", "\u200b", "sk-",
 ]
 
 
@@ -50,6 +50,8 @@ FIXED = [
     "mongodb://x mongodb://y@z",
     "mongodb+srv://@@x",
     "postgres://" * 3 + "@ " + "postgres://u@h",
+    "postgres://@" * 3 + "x",
+    "postgres://@postgres://u@h",
 ]
 
 
@@ -88,8 +90,13 @@ PREFIX_HEAVY = [
     "mongodb+srv://" * 4000,
     "postgres://" * 5000 + "@ ",
     "mongodb://" * 5500 + "@\n",
+    "postgres://@" * 4600,
+    "mongodb://@" * 5000,
 ]
-IDS = ["postgres", "postgresql", "mongodb", "mongodb+srv", "postgres-at-space", "mongodb-at-newline"]
+IDS = [
+    "postgres", "postgresql", "mongodb", "mongodb+srv", "postgres-at-space",
+    "mongodb-at-newline", "postgres-empty-creds", "mongodb-empty-creds",
+]
 
 
 @pytest.mark.unit
