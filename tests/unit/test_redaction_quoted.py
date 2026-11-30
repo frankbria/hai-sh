@@ -408,3 +408,12 @@ def test_unmatched_pem_headers_stay_linear(text):
         redact_sensitive_output(text)
         best = min(best, time.perf_counter() - t0)
     assert best < 0.25
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text", ['{"password":"token: private tail"}', "password='secret=private tail'", 'token="api_key: private tail"']
+)
+def test_quoted_value_that_starts_with_a_name_is_one_value(text):
+    out = redact_sensitive_output(text)
+    assert "private" not in out and "tail" not in out
