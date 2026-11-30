@@ -1537,10 +1537,13 @@ configurable:
   `git status && git checkout main` don't. A `|` or `&` inside quotes is
   text (`grep -E 'WARN|ERROR' app.log` is one command). The dev tools above
   may start a chain but not follow a `|`, since `echo code | python3` would
-  run the piped text as a program.
+  run the piped text as a program; for the same reason `awk` and `sed`
+  after a `|` may not take their program from stdin (`awk -f -`).
 - **Still blocked:** `||`, `;`, a background `&`, `|&`, a newline between
-  commands, `<`/`>` redirects, `$(...)` and backticks, and every command not
-  on the allow-list (`mkdir`, `mv`, `tar`, `git checkout`, …).
+  commands, `<`/`>` redirects, `$(...)` and backticks, `$'...'` quoting,
+  and every command not on the allow-list (`mkdir`, `mv`, `tar`,
+  `git checkout`, …). Text after an unquoted `#` is a comment and isn't
+  checked, since Bash doesn't run it.
 
 ---
 

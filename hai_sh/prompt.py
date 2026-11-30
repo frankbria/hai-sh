@@ -499,6 +499,10 @@ PIPE_FORBIDDEN_RECEIVERS = frozenset({
 })
 
 
+# Tools whose program can come from a file, and so from stdin with ``-f -``.
+PROGRAM_FILE_TOOLS = frozenset({"awk", "sed"})
+
+
 def split_command_chain(command: str) -> list[tuple[str, Optional[str]]]:
     """
     Split a command on its top-level ``|`` and ``&&`` operators.
@@ -561,6 +565,13 @@ def split_command_chain(command: str) -> list[tuple[str, Optional[str]]]:
             buf.append(command[i:i + 2])
             i += 2
             continue
+        if ch == "$" and command[i + 1:i + 2] in ("'", '"'):
+            # $'...' has its own escapes (\' doesn't end it); rather than
+            # model them, reject it so the quote state can't drift from Bash's.
+            raise ValueError("$'...' and $\"...\" quoting is not allowed")
+        if ch == "#" and (not buf or buf[-1].isspace()):
+            # A comment: Bash runs nothing after it (newlines are rejected).
+            break
         if ch in ("'", '"'):
             quote = ch
             buf.append(ch)
@@ -672,6 +683,12 @@ def _validate_segment(segment: str, receives_pipe: bool = False) -> tuple[bool, 
         return False, (
             f"'{base_cmd}' may not read from a pipe: it could run piped input as a program"
         )
+    if receives_pipe and base_cmd in PROGRAM_FILE_TOOLS:
+        for part in cmd_parts[1:]:
+            if part == "-" or part.endswith("=-") or re.fullmatch(r"-[A-Za-z]+-", part):
+                return False, (
+                    f"'{base_cmd}' may not read its program from a pipe"
+                )
 
     return True, None
 

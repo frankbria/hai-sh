@@ -27,6 +27,10 @@ ALLOWED = [
     'grep "a|b" notes.txt | wc -l',
     # a quoted & is just text
     'echo "fish & chips"',
+    # a comment is not run, so operators in it don't split
+    "echo hello # note | wc -c",
+    # awk/sed reading a program from a file is unchanged
+    "cat f | awk -f prog.awk",
 ]
 
 
@@ -87,6 +91,17 @@ BLOCKED = [
     ("ls | grep x && bash -c 'id'", "bash"),
     ("ls && eval ls", "evaluation"),
     ("cat f | grep x /etc/hosts", "/etc/"),
+    # ANSI-C / locale quoting has its own escape rules; reject it outright
+    ("echo $'\\'' && touch proof # '", "$'"),
+    ("echo $'a|b'", "$'"),
+    ('echo $"x" | wc', "$\""),
+    # awk/sed must not read their program from a pipe
+    ("printf 'BEGIN{}' | awk -f -", "program"),
+    ("printf 'BEGIN{}' | awk -f-", "program"),
+    ("printf 'BEGIN{}' | awk --file=-", "program"),
+    ("printf 'BEGIN{}' | awk --file -", "program"),
+    ("printf 's/x/y/' | sed -f -", "program"),
+    ("printf 'x' | sed --file=-", "program"),
 ]
 
 
@@ -152,3 +167,21 @@ def test_split_backslash_escaped_pipe_is_text():
 def test_split_rejects(command):
     with pytest.raises(ValueError):
         split_command_chain(command)
+
+
+@pytest.mark.unit
+def test_split_stops_at_comment():
+    assert split_command_chain("echo hello # note | wc -c") == [("echo hello", None)]
+    assert split_command_chain("ls | wc -l # count | x") == [("ls", None), ("wc -l", "|")]
+
+
+@pytest.mark.unit
+def test_split_hash_inside_word_is_text():
+    assert split_command_chain("echo a#b | wc") == [("echo a#b", None), ("wc", "|")]
+    assert split_command_chain("echo '# x' | wc") == [("echo '# x'", None), ("wc", "|")]
+
+
+@pytest.mark.unit
+def test_split_empty_after_comment():
+    with pytest.raises(ValueError):
+        split_command_chain("ls | # wc")
