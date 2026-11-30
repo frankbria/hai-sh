@@ -217,6 +217,15 @@ Not yet published to PyPI.
 
 ### Fixed
 
+- **A command outside the allow-list always asks first, with the reason**
+  (#134). The allow-list ran, but nothing used its result: such a command
+  was shown with no warning, and `hai --yes` ran it without asking. Now hai
+  shows why ("Asking first, this command is outside the allow-list: Command
+  'mkdir' is not in the allow-list …") between the explanation and the
+  command, and asks, with or without `--yes`. Allow-listed commands keep
+  today's `--yes` and auto-run behaviour. A command you edit at the prompt
+  runs as typed. The docs no longer say only approved commands can run.
+
 - **Quoted secrets and JSON keys are fully redacted** (#106).
   `PASSWORD="correct horse battery staple"` used to keep everything after
   the first space, and `{"password": "…"}` wasn't redacted at all (the

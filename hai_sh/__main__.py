@@ -20,7 +20,7 @@ from hai_sh.config import (
     get_available_provider,
 )
 from hai_sh.context import get_cwd_context, get_git_context, get_env_context, get_file_listing_context
-from hai_sh.prompt import build_system_prompt, budget_warnings, generate_with_retry, collect_context
+from hai_sh.prompt import build_system_prompt, budget_warnings, generate_with_retry, collect_context, validate_command
 from hai_sh.executor import execute_command
 from hai_sh import gum
 from hai_sh.memory import MemoryManager
@@ -1178,9 +1178,15 @@ def main():
         # Get execution settings
         show_explanation_mode = config.get('execution', {}).get('show_explanation', 'collapsed')
 
+        # A command that fails the allow-list is still offered, but hai shows
+        # why and always asks first, even with --yes (#134).
+        allowed, not_allowed_why = validate_command(command)
+
         # Determine if we should auto-execute
         # CLI flags override config: --yes forces auto-execute, --confirm forces confirmation
-        if args.yes:
+        if not allowed:
+            auto_exec = False
+        elif args.yes:
             auto_exec = True
         elif args.confirm:
             auto_exec = False
@@ -1245,6 +1251,8 @@ def main():
                 padding="0 1",
             )
             print(f"\n{styled_explanation}")
+            if not allowed:
+                print(f"\n{gum.warn('Asking first, this command is outside the allow-list: ' + not_allowed_why)}")
             print(f"\n{BOLD}Command:{RESET} {GREEN}{command}{RESET}")
             print(f"{BOLD}Confidence:{RESET} {conf_color}{confidence}%{RESET}")
 

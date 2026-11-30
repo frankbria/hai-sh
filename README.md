@@ -359,7 +359,8 @@ shell as an ordinary command and fails (`@hai: command not found`).
 ### CLI Flags
 
 ```bash
-# Force auto-execute (skip confirmation)
+# Force auto-execute (skip confirmation). A command outside hai's
+# allow-list (mkdir, mv, rm, ...) still asks, with the reason shown.
 hai -y "list all files"
 hai --yes "show disk usage"
 
