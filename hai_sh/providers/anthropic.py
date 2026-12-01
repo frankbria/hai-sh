@@ -134,13 +134,14 @@ class AnthropicProvider(BaseLLMProvider):
 
             try:
                 response = self.client.messages.create(**request)
-            except (BadRequestError, UnprocessableEntityError) as e:
+            except (BadRequestError, UnprocessableEntityError):
                 # A gateway (ANTHROPIC_BASE_URL) may not know this thinking
-                # value (a 400, or a 422 from its schema check). Ask once more without it, so hai still works there;
-                # Anthropic's own API takes it, so a 400 there is reported.
+                # value, and may say so with a 400 or a 422 that names no
+                # field. Ask once more without it, so hai still works there;
+                # a request wrong for another reason fails again and that
+                # error is reported. Anthropic's own API takes the value, so
+                # a 400 there is reported at once.
                 if "extra_body" not in request or not uses_custom_endpoint():
-                    raise
-                if "thinking" not in str(e).lower():
                     raise
                 del request["extra_body"]
                 response = self.client.messages.create(**request)

@@ -876,7 +876,8 @@ def test_generate_on_anthropic_api_reports_a_thinking_400(mock_anthropic_client)
 def test_generate_behind_gateway_reports_other_400s(
     mock_anthropic_client, monkeypatch
 ):
-    """Only a 400 about thinking is retried behind a gateway."""
+    """A 400 that is not about thinking is retried once without it, then
+    reported: the retry costs one request and cannot loop."""
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com/v1")
     provider = AnthropicProvider(
         {"api_key": "sk-ant-test", "model": "claude-sonnet-5-5"}
@@ -887,10 +888,33 @@ def test_generate_behind_gateway_reports_other_400s(
         'create',
         side_effect=_bad_request("max_tokens: too large"),
     ) as mock_create:
-        with pytest.raises(RuntimeError, match="Anthropic API error"):
+        with pytest.raises(RuntimeError, match="max_tokens: too large"):
             provider.generate("test")
 
-    assert mock_create.call_count == 1
+    assert mock_create.call_count == 2
+
+
+@pytest.mark.unit
+def test_generate_behind_gateway_retries_a_generic_400(
+    mock_anthropic_client, monkeypatch
+):
+    """A gateway that rejects the thinking value without naming it (a bare
+    400 Bad Request) still gets the request again without it."""
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com/v1")
+    provider = AnthropicProvider(
+        {"api_key": "sk-ant-test", "model": "claude-sonnet-5-5"}
+    )
+    mock_response = Mock()
+    mock_response.content = [_block("text", "ok")]
+
+    with patch.object(
+        provider.client.messages,
+        'create',
+        side_effect=[_bad_request("Bad Request"), mock_response],
+    ) as mock_create:
+        assert provider.generate("test") == "ok"
+
+    assert 'extra_body' not in mock_create.call_args_list[1].kwargs
 
 
 @pytest.mark.unit

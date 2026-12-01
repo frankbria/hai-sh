@@ -1053,7 +1053,7 @@ def main():
             if lines is None:
                 if args.suggest_only and retired:
                     # The bindings may drop stderr; the JSON is all they show.
-                    print(model_flow.suggest_only_json(f"{retired} {e}"))
+                    print(model_flow.suggest_only_json(f"{retired} {e}", config_path))
                     return 0
                 handle_provider_error(str(e))
                 return 1
@@ -1061,7 +1061,9 @@ def main():
                 # The shell integration shows only this JSON, so a retired
                 # Anthropic model the fallback skipped must be named here too.
                 shown = ([retired] if retired else []) + lines
-                print(model_flow.suggest_only_json(model_flow.ollama_unavailable_message(shown)))
+                print(model_flow.suggest_only_json(
+                    model_flow.ollama_unavailable_message(shown), config_path
+                ))
                 return 0
             if len(chain) > 1:
                 handle_provider_error(str(e))

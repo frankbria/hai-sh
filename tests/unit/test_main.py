@@ -1150,6 +1150,41 @@ def test_suggest_only_names_the_retired_model_without_ollama_in_the_chain():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("ollama_down", [False, True])
+def test_suggest_only_retired_model_keeps_an_unsafe_config_path_out(ollama_down):
+    """
+    A --config path the bindings can't carry (a double quote) is shown as
+    YOUR_CONFIG_FILE in the retired-model JSON, not rewritten into another
+    path, with or without the Ollama diagnostic beside it.
+    """
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+    if ollama_down:
+        config['provider_priority'] = ['anthropic', 'ollama']
+    argv = ['hai', '--config', '/tmp/hai"prod.yaml', '--suggest-only', 'list', 'files']
+
+    with patch('sys.argv', argv):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.load_config', return_value=config):
+                with patch(
+                    'hai_sh.__main__.get_available_provider',
+                    side_effect=ConfigLoadError('No provider is available'),
+                ):
+                    with patch(
+                        'hai_sh.model_flow.ollama_unavailable_lines',
+                        return_value=["Ollama isn't running."] if ollama_down else None,
+                    ):
+                        with patch('sys.stderr', new_callable=io.StringIO):
+                            with patch('sys.stdout', new_callable=io.StringIO) as out:
+                                code = main()
+
+    assert code == 0
+    conversation = json.loads(out.getvalue())['conversation']
+    assert "'claude-sonnet-4-5' was retired" in conversation
+    assert "YOUR_CONFIG_FILE" in conversation
+    assert "hai'prod.yaml" not in conversation
+
+
+@pytest.mark.unit
 def test_main_retired_warning_names_the_config_file_in_use():
     """A standard run with --config names that file in the fix."""
     config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
