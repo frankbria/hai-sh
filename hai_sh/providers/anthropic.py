@@ -177,7 +177,7 @@ class AnthropicProvider(BaseLLMProvider):
         return (
             f"Anthropic model '{self.model}' {reason}. "
             f"Set providers.anthropic.model to '{DEFAULT_ANTHROPIC_MODEL}' "
-            f"in ~/.hai/config.yaml. ({error})"
+            f"in ~/.hai/config.yaml (or the file --config names). ({error})"
         )
 
     def validate_config(self, config: dict[str, Any]) -> bool:

@@ -361,14 +361,17 @@ def validate_config(config: dict) -> list[str]:
     return warnings
 
 
-def retired_model_notice(config: dict, app_mode: bool = False) -> Optional[str]:
+def retired_model_notice(
+    config: dict, app_mode: bool = False, config_path: Optional[Path] = None
+) -> Optional[str]:
     """
     The retired-model warning to show for this run, or None.
 
     Call it after --provider and --model are applied, so an override that
     moves the run off the retired model gives no warning. App mode uses only
     ``provider`` (it ignores ``provider_priority``), so pass ``app_mode=True``
-    there.
+    there. ``config_path`` is the file this run loaded (--config); the
+    warning names it, or ``~/.hai/config.yaml`` when it is None.
 
     Shown only when Anthropic is a provider hai may use this run (the
     provider, or one in ``provider_priority``): a config written by an older
@@ -386,7 +389,7 @@ def retired_model_notice(config: dict, app_mode: bool = False) -> Optional[str]:
         return None
     from hai_sh.providers.anthropic_models import retired_model_warning
 
-    return retired_model_warning(anthropic.get("model"))
+    return retired_model_warning(anthropic.get("model"), config_path)
 
 
 # Older names for memory settings that hai still reads (MemoryManager)

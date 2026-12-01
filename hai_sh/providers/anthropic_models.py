@@ -37,13 +37,18 @@ def retirement_date(model: object) -> Optional[str]:
     return RETIRED_ANTHROPIC_MODELS.get(model)
 
 
-def retired_model_warning(model: object) -> Optional[str]:
-    """A config warning for a retired model, or None if it is not retired."""
+def retired_model_warning(model: object, config_path: object = None) -> Optional[str]:
+    """
+    A config warning for a retired model, or None if it is not retired.
+
+    ``config_path`` is the config file the fix should name (the one --config
+    loaded); None names the default, ``~/.hai/config.yaml``.
+    """
     retired_on = retirement_date(model)
     if not retired_on:
         return None
     return (
         f"Anthropic model '{model}' was retired by Anthropic on {retired_on}; "
         f"requests to it fail. Set providers.anthropic.model to "
-        f"'{DEFAULT_ANTHROPIC_MODEL}' in ~/.hai/config.yaml."
+        f"'{DEFAULT_ANTHROPIC_MODEL}' in {config_path or '~/.hai/config.yaml'}."
     )

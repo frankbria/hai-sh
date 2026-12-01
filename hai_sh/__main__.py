@@ -954,7 +954,7 @@ def main():
                     print(f"Config warning: {warning}", file=sys.stderr)
                 apply_cli_overrides(config_dict, args.provider, args.model, app_mode=True)
                 # After the overrides, so --model/--provider can clear it
-                retired = retired_model_notice(config_dict, app_mode=True)
+                retired = retired_model_notice(config_dict, app_mode=True, config_path=config_path)
                 if retired:
                     print(f"Config warning: {retired}", file=sys.stderr)
                 # Repair bad context/memory values as the standard CLI does
@@ -987,7 +987,7 @@ def main():
 
         # A retired Anthropic model fails every request; say so up front when
         # Anthropic may be used this run (after the overrides, as app mode does)
-        retired = retired_model_notice(config)
+        retired = retired_model_notice(config, config_path=config_path)
         if retired and not args.suggest_only:
             print(f"Config warning: {retired}", file=sys.stderr)
 

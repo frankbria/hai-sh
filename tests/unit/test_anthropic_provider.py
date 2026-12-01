@@ -435,6 +435,8 @@ def test_generate_retired_model_names_date_and_fix(mock_anthropic_client):
     assert "'claude-sonnet-4-5' was retired by Anthropic on 2026-11-30" in message
     assert "providers.anthropic.model to 'claude-sonnet-5-5'" in message
     assert "~/.hai/config.yaml" in message
+    # The provider doesn't know which file was loaded, so it names --config too
+    assert "--config" in message
 
 
 @pytest.mark.unit

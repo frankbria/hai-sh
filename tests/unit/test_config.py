@@ -886,3 +886,15 @@ def test_retired_model_notice_in_app_mode_follows_provider_only():
     assert "was retired" in retired_model_notice(
         {"provider": "anthropic", "providers": providers}, app_mode=True
     )
+
+
+@pytest.mark.unit
+def test_retired_model_notice_names_the_given_config_file(tmp_path):
+    """The fix names the config file this run loaded, when one is given."""
+    from hai_sh.config import retired_model_notice
+
+    config = {"provider": "anthropic", "providers": {"anthropic": {"model": "claude-sonnet-4-5"}}}
+    custom = tmp_path / "work.yaml"
+
+    assert f"in {custom}" in retired_model_notice(config, config_path=custom)
+    assert "in ~/.hai/config.yaml" in retired_model_notice(config)

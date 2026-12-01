@@ -985,6 +985,16 @@ def test_app_mode_warns_when_anthropic_model_is_retired(tmp_path):
 
 
 @pytest.mark.unit
+def test_app_mode_retired_warning_names_the_config_file_in_use(tmp_path):
+    """With --config, the fix points at that file, not ~/.hai/config.yaml."""
+    code, err = _run_app_mode(tmp_path, _RETIRED_YAML, [])
+
+    assert code == 0, err
+    assert f"in {tmp_path / 'config.yaml'}" in err
+    assert "~/.hai/config.yaml" not in err
+
+
+@pytest.mark.unit
 def test_app_mode_no_retired_warning_when_model_is_overridden(tmp_path):
     """--model replaces the retired model for this run, so there is nothing to warn about."""
     code, err = _run_app_mode(
@@ -1071,3 +1081,31 @@ def test_main_no_retired_warning_with_suggest_only():
     output = _run_main_with_config(config, ['hai', '--suggest-only', 'list', 'files'])
 
     assert "Config warning" not in output
+
+
+@pytest.mark.unit
+def test_main_retired_warning_names_the_config_file_in_use():
+    """A standard run with --config names that file in the fix."""
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+
+    output = _run_main_with_config(
+        config, ['hai', '--config', '/work/hai.yaml', 'list', 'files']
+    )
+
+    # Only the warning is checked: the generic provider-error hint printed
+    # when the stubbed model call fails is not part of this change.
+    warning = next(
+        line for line in output.splitlines() if line.startswith("Config warning")
+    )
+    assert "in /work/hai.yaml" in warning
+    assert "~/.hai/config.yaml" not in warning
+
+
+@pytest.mark.unit
+def test_main_retired_warning_defaults_to_the_home_config():
+    """Without --config the fix names ~/.hai/config.yaml."""
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+
+    output = _run_main_with_config(config, ['hai', 'list', 'files'])
+
+    assert "in ~/.hai/config.yaml" in output
