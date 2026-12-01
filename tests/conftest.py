@@ -256,7 +256,7 @@ def test_config_anthropic(tmp_path: Path) -> Generator[Path, None, None]:
         "providers": {
             "anthropic": {
                 "api_key": api_key,
-                "model": "claude-sonnet-4-5",
+                "model": "claude-sonnet-5-5",
             }
         },
         "context": {

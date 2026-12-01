@@ -317,7 +317,7 @@ Configure Anthropic's Claude models.
 providers:
   anthropic:
     api_key: "sk-ant-..."          # Your Anthropic API key (optional)
-    model: "claude-sonnet-4-5"     # Model to use
+    model: "claude-sonnet-5-5"     # Model to use
 ```
 
 #### `api_key` (required for Anthropic)
@@ -349,21 +349,29 @@ providers:
 #### `model`
 
 **Type**: `string`
-**Default**: `"claude-sonnet-4-5"`
+**Default**: `"claude-sonnet-5-5"`
 
 Anthropic model to use.
 
-**Supported models**:
-- `claude-opus-4-5` - Most capable (expensive)
-- `claude-sonnet-4-5` - Balanced performance (recommended)
-- `claude-sonnet-4` - Previous generation
-- `claude-3-opus` - Legacy flagship model
-- `claude-3-sonnet` - Legacy balanced model
+**Models**:
+- `claude-sonnet-5-5` - Balanced performance (recommended, the default)
+- `claude-opus-5-5` - Most capable (costs more)
+- `claude-haiku-5-5` - Fastest and cheapest
+
+On `claude-sonnet-5-5` hai turns the model's thinking down to its lowest
+setting, for speed. Other models think as their defaults say, which makes
+replies slower.
+
+`claude-sonnet-5-5` was retired by Anthropic on 2026-11-30 and requests to it
+fail. If your config still names it, `hai` warns you when it loads the config;
+change it to `claude-sonnet-5-5`.
+
+`temperature` is not sent to Anthropic: current Claude models reject it.
 
 ```yaml
 providers:
   anthropic:
-    model: "claude-sonnet-4-5"  # Recommended
+    model: "claude-sonnet-5-5"  # Recommended
 ```
 
 #### Complete Anthropic Example
@@ -374,7 +382,7 @@ provider: "anthropic"
 providers:
   anthropic:
     # api_key: set via ANTHROPIC_API_KEY env var
-    model: "claude-sonnet-4-5"
+    model: "claude-sonnet-5-5"
 ```
 
 ---
@@ -1227,7 +1235,7 @@ provider: "anthropic"
 providers:
   anthropic:
     # Set ANTHROPIC_API_KEY environment variable
-    model: "claude-sonnet-4-5"
+    model: "claude-sonnet-5-5"
 
   # Keep Ollama as fallback
   ollama:
@@ -1267,7 +1275,7 @@ providers:
 
   # Anthropic for complex reasoning
   anthropic:
-    model: "claude-sonnet-4-5"
+    model: "claude-sonnet-5-5"
 
   # Ollama for daily use
   ollama:
@@ -1322,7 +1330,7 @@ providers:
 
   anthropic:
     # api_key: set via ANTHROPIC_API_KEY env var
-    model: "claude-sonnet-4-5"
+    model: "claude-sonnet-5-5"
 
 context:
   include_history: true

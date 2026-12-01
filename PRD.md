@@ -357,7 +357,7 @@ providers:
 
   anthropic:
     api_key: "sk-ant-..."
-    model: "claude-sonnet-4-5"
+    model: "claude-sonnet-5-5"
 
   ollama:
     base_url: "http://localhost:11434"

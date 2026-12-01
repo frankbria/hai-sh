@@ -749,7 +749,7 @@ class TestRunSetupWizard:
     def test_setup_anthropic_provider(self):
         from hai_sh.__main__ import run_setup_wizard
         with patch.object(gum, "choose", return_value="Anthropic"), \
-             patch.object(gum, "input_text", side_effect=["sk-ant-key", "claude-sonnet-4-5"]), \
+             patch.object(gum, "input_text", side_effect=["sk-ant-key", "claude-sonnet-5-5"]), \
              patch.object(gum, "confirm", return_value=False), \
              patch("hai_sh.__main__._write_setup_config") as mock_write, \
              patch.object(gum, "styled", side_effect=lambda t, **k: t), \
@@ -844,7 +844,7 @@ class TestWriteSetupConfig:
             _write_setup_config({
                 "provider": "anthropic",
                 "anthropic_api_key": "sk-ant-xyz",
-                "anthropic_model": "claude-sonnet-4-5",
+                "anthropic_model": "claude-sonnet-5-5",
             })
         content = config_path.read_text()
         assert 'provider: "anthropic"' in content

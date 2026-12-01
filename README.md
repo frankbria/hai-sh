@@ -201,7 +201,7 @@ providers:
   # Anthropic (requires API key)
   anthropic:
     # Set ANTHROPIC_API_KEY environment variable
-    model: "claude-sonnet-4-5"
+    model: "claude-sonnet-5-5"
 
   # Ollama (free, local)
   ollama:

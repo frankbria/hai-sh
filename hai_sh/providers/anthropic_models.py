@@ -1,0 +1,37 @@
+"""
+Anthropic model names hai knows about.
+
+Kept apart from ``hai_sh.providers.anthropic`` so the config code can name
+them without importing the Anthropic SDK, which starting hai must not load
+(tests/unit/test_performance.py).
+"""
+
+from typing import Optional
+
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+"""The model hai uses when the config names none."""
+
+RETIRED_ANTHROPIC_MODELS = {
+    "claude-sonnet-4-5": "2026-11-30",
+    "claude-sonnet-4-5-20250929": "2026-11-30",
+}
+"""Models Anthropic has retired, with the retirement date. A request to one
+returns 404, so hai names it and says how to move on."""
+
+THINKING_OFF_MODELS = ("claude-sonnet-5-5",)
+"""Models that take ``thinking: {"type": "between_tools"}``, their lowest
+thinking setting. hai turns thinking off on them for speed, as it does for
+Ollama (``think: false``); any other model rejects that value, so it is sent
+only to these."""
+
+
+def retired_model_warning(model: Optional[str]) -> Optional[str]:
+    """A config warning for a retired model, or None if it is not retired."""
+    retired_on = RETIRED_ANTHROPIC_MODELS.get(model)
+    if not retired_on:
+        return None
+    return (
+        f"Anthropic model '{model}' was retired by Anthropic on {retired_on}; "
+        f"requests to it fail. Set providers.anthropic.model to "
+        f"'{DEFAULT_ANTHROPIC_MODEL}' in ~/.hai/config.yaml."
+    )

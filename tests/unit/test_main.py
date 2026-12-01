@@ -685,7 +685,7 @@ def test_main_fallback_callback_truncates_long_errors():
         'provider_priority': ['openai', 'anthropic', 'ollama'],
         'providers': {
             'openai': {'api_key': 'test-key', 'model': 'gpt-4o-mini'},
-            'anthropic': {'api_key': 'test-key', 'model': 'claude-sonnet-4-5'},
+            'anthropic': {'api_key': 'test-key', 'model': 'claude-sonnet-5-5'},
             'ollama': {'base_url': 'http://localhost:11434', 'model': 'llama3.2'}
         }
     }

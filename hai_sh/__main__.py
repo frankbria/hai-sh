@@ -500,7 +500,7 @@ def run_setup_wizard() -> int:
             config_updates["anthropic_api_key"] = api_key
         model = gum.input_text(
             placeholder="Model name",
-            value="claude-sonnet-4-5",
+            value="claude-sonnet-5-5",
             prompt_str="Model: ",
         )
         if model:
@@ -723,7 +723,7 @@ def _write_setup_config(updates: dict) -> None:
         lines.append(f'    api_key: {_yaml_str(updates["anthropic_api_key"])}')
     else:
         lines.append('    # api_key: "sk-ant-..."')
-    lines.append(f'    model: {_yaml_str(updates.get("anthropic_model", "claude-sonnet-4-5"))}')
+    lines.append(f'    model: {_yaml_str(updates.get("anthropic_model", "claude-sonnet-5-5"))}')
 
     lines.extend([
         "",

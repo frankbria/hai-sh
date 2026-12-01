@@ -55,7 +55,7 @@ def test_anthropic_provider_config_defaults():
     """Test Anthropic provider config with defaults."""
     config = AnthropicProviderConfig()
 
-    assert config.model == "claude-sonnet-4-5"
+    assert config.model == "claude-sonnet-5-5"
     assert config.api_key is None
 
 
@@ -162,7 +162,7 @@ def test_providers_config_defaults():
     assert config.openai is not None
     assert config.openai.model == "gpt-4o-mini"
     assert config.anthropic is not None
-    assert config.anthropic.model == "claude-sonnet-4-5"
+    assert config.anthropic.model == "claude-sonnet-5-5"
     assert config.ollama is not None
     assert config.ollama.model == "gemma4:e2b"
     assert config.local is None
@@ -579,7 +579,7 @@ def test_validate_config_dict_provider_priority_missing_api_key():
         "provider_priority": ["openai", "anthropic"],
         "providers": {
             "openai": {"model": "gpt-4o"},
-            "anthropic": {"model": "claude-sonnet-4-5"},
+            "anthropic": {"model": "claude-sonnet-5-5"},
         },
     }
 
@@ -602,3 +602,47 @@ def test_validate_config_dict_provider_priority_no_api_key_warning_for_ollama():
 
     # Ollama doesn't need API key
     assert len(warnings) == 0
+
+
+@pytest.mark.unit
+def test_validate_config_dict_warns_on_retired_anthropic_model():
+    """A saved claude-sonnet-4-5 (retired 2026-11-30) gets a warning naming the fix."""
+    config_dict = {
+        "provider": "anthropic",
+        "providers": {
+            "anthropic": {"api_key": "sk-ant-x", "model": "claude-sonnet-4-5"},
+        },
+    }
+
+    validated_config, warnings = validate_config_dict(config_dict)
+
+    retired = [w for w in warnings if "retired" in w]
+    assert len(retired) == 1
+    assert "claude-sonnet-4-5" in retired[0]
+    assert "2026-11-30" in retired[0]
+    assert "claude-sonnet-5-5" in retired[0]
+
+
+@pytest.mark.unit
+def test_validate_config_dict_current_anthropic_model_no_retired_warning():
+    """The current default model gets no retired-model warning."""
+    config_dict = {
+        "provider": "anthropic",
+        "providers": {
+            "anthropic": {"api_key": "sk-ant-x", "model": "claude-sonnet-5-5"},
+        },
+    }
+
+    validated_config, warnings = validate_config_dict(config_dict)
+
+    assert not any("retired" in w for w in warnings)
+
+
+@pytest.mark.unit
+def test_anthropic_default_model_is_sonnet_5_5():
+    """With no model set, hai uses claude-sonnet-5-5."""
+    config_dict = {"provider": "anthropic", "providers": {"anthropic": {}}}
+
+    validated_config, _ = validate_config_dict(config_dict)
+
+    assert validated_config.providers.anthropic.model == "claude-sonnet-5-5"

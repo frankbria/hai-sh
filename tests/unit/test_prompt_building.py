@@ -74,7 +74,9 @@ def test_anthropic_system_message_has_the_context_once():
     from types import SimpleNamespace
 
     provider = AnthropicProvider({"api_key": "sk-ant-test-key-1234567890"})
-    capture = _Capture(SimpleNamespace(content=[SimpleNamespace(text="{}")]))
+    capture = _Capture(
+        SimpleNamespace(content=[SimpleNamespace(type="text", text="{}")])
+    )
     provider.client = SimpleNamespace(messages=capture)
 
     provider.generate("list files", CONTEXT, build_system_prompt(CONTEXT))

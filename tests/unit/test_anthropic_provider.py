@@ -22,10 +22,9 @@ def valid_config():
     """Valid Anthropic configuration."""
     return {
         "api_key": "sk-ant-test-key-1234567890",
-        "model": "claude-sonnet-4-5",
+        "model": "claude-sonnet-5-5",
         "timeout": 30,
         "max_tokens": 1000,
-        "temperature": 0.7
     }
 
 
@@ -66,7 +65,7 @@ def test_validate_config_minimal(mock_anthropic_client, minimal_config):
 @pytest.mark.unit
 def test_validate_config_missing_api_key():
     """Test validation fails without API key."""
-    config = {"model": "claude-sonnet-4-5"}
+    config = {"model": "claude-sonnet-5-5"}
 
     with pytest.raises(ValueError, match="Invalid configuration"):
         AnthropicProvider(config)
@@ -149,9 +148,8 @@ def test_provider_initialization(mock_anthropic_client, valid_config):
     provider = AnthropicProvider(valid_config)
 
     assert provider.config == valid_config
-    assert provider.model == "claude-sonnet-4-5"
+    assert provider.model == "claude-sonnet-5-5"
     assert provider.max_tokens == 1000
-    assert provider.temperature == 0.7
 
 
 @pytest.mark.unit
@@ -159,9 +157,8 @@ def test_provider_initialization_defaults(mock_anthropic_client, minimal_config)
     """Test provider initialization with default values."""
     provider = AnthropicProvider(minimal_config)
 
-    assert provider.model == "claude-sonnet-4-5"
+    assert provider.model == "claude-sonnet-5-5"
     assert provider.max_tokens == 1000
-    assert provider.temperature == 0.7
 
 
 @pytest.mark.unit
@@ -208,6 +205,7 @@ def test_generate_simple_prompt(mock_anthropic_client, minimal_config):
     # Mock the Anthropic API response
     mock_response = Mock()
     mock_content_block = Mock()
+    mock_content_block.type = "text"
     mock_content_block.text = "ls -la"
     mock_response.content = [mock_content_block]
 
@@ -230,6 +228,7 @@ def test_generate_with_context(mock_anthropic_client, minimal_config):
 
     mock_response = Mock()
     mock_content_block = Mock()
+    mock_content_block.type = "text"
     mock_content_block.text = "git status"
     mock_response.content = [mock_content_block]
 
@@ -252,6 +251,7 @@ def test_generate_without_context(mock_anthropic_client, minimal_config):
 
     mock_response = Mock()
     mock_content_block = Mock()
+    mock_content_block.type = "text"
     mock_content_block.text = "echo hello"
     mock_response.content = [mock_content_block]
 
@@ -273,6 +273,7 @@ def test_generate_uses_config_parameters(mock_anthropic_client, valid_config):
 
     mock_response = Mock()
     mock_content_block = Mock()
+    mock_content_block.type = "text"
     mock_content_block.text = "response"
     mock_response.content = [mock_content_block]
 
@@ -280,9 +281,13 @@ def test_generate_uses_config_parameters(mock_anthropic_client, valid_config):
         provider.generate("test")
 
         call_args = mock_create.call_args
-        assert call_args.kwargs['model'] == "claude-sonnet-4-5"
+        assert call_args.kwargs['model'] == "claude-sonnet-5-5"
         assert call_args.kwargs['max_tokens'] == 1000
-        assert call_args.kwargs['temperature'] == 0.7
+        # Current Claude models reject sampling parameters with a 400.
+        assert 'temperature' not in call_args.kwargs
+        assert call_args.kwargs['extra_body'] == {
+            "thinking": {"type": "between_tools"}
+        }
 
 
 @pytest.mark.unit
@@ -292,6 +297,7 @@ def test_generate_strips_whitespace(mock_anthropic_client, minimal_config):
 
     mock_response = Mock()
     mock_content_block = Mock()
+    mock_content_block.type = "text"
     mock_content_block.text = "  ls -la\n  "
     mock_response.content = [mock_content_block]
 
@@ -299,6 +305,92 @@ def test_generate_strips_whitespace(mock_anthropic_client, minimal_config):
         response = provider.generate("List files")
 
         assert response == "ls -la"
+
+
+def _block(block_type, text=None):
+    """A reply content block of the given type."""
+    block = Mock()
+    block.type = block_type
+    if text is not None:
+        block.text = text
+    return block
+
+
+@pytest.mark.unit
+def test_generate_skips_thinking_block(mock_anthropic_client, minimal_config):
+    """A reply that opens with a thinking block still yields its text."""
+    provider = AnthropicProvider(minimal_config)
+
+    thinking = Mock(spec=["type", "thinking"])
+    thinking.type = "thinking"
+    mock_response = Mock()
+    mock_response.content = [thinking, _block("text", "ls -la")]
+
+    with patch.object(provider.client.messages, 'create', return_value=mock_response):
+        assert provider.generate("List files") == "ls -la"
+
+
+@pytest.mark.unit
+def test_generate_joins_text_blocks(mock_anthropic_client, minimal_config):
+    """Several text blocks are joined in order."""
+    provider = AnthropicProvider(minimal_config)
+
+    mock_response = Mock()
+    mock_response.content = [_block("text", "ls "), _block("text", "-la")]
+
+    with patch.object(provider.client.messages, 'create', return_value=mock_response):
+        assert provider.generate("List files") == "ls -la"
+
+
+@pytest.mark.unit
+def test_generate_no_text_names_stop_reason(mock_anthropic_client, minimal_config):
+    """A reply with no text (a refusal, say) raises with its stop reason."""
+    provider = AnthropicProvider(minimal_config)
+
+    mock_response = Mock()
+    mock_response.content = []
+    mock_response.stop_reason = "refusal"
+
+    with patch.object(provider.client.messages, 'create', return_value=mock_response):
+        with pytest.raises(RuntimeError, match=r"no text \(stop_reason: refusal\)"):
+            provider.generate("test")
+
+
+@pytest.mark.unit
+def test_generate_other_model_gets_no_thinking_setting(mock_anthropic_client):
+    """Only models that take between_tools are sent it."""
+    provider = AnthropicProvider(
+        {"api_key": "sk-ant-test", "model": "claude-opus-5-5"}
+    )
+
+    mock_response = Mock()
+    mock_response.content = [_block("text", "ok")]
+
+    with patch.object(
+        provider.client.messages, 'create', return_value=mock_response
+    ) as mock_create:
+        provider.generate("test")
+
+        kwargs = mock_create.call_args.kwargs
+        assert kwargs['model'] == "claude-opus-5-5"
+        assert 'extra_body' not in kwargs
+        assert 'temperature' not in kwargs
+
+
+@pytest.mark.unit
+def test_generate_ignores_configured_temperature(mock_anthropic_client):
+    """A temperature left in an older config is not sent."""
+    provider = AnthropicProvider({"api_key": "sk-ant-test", "temperature": 0.7})
+
+    mock_response = Mock()
+    mock_response.content = [_block("text", "ok")]
+
+    with patch.object(
+        provider.client.messages, 'create', return_value=mock_response
+    ) as mock_create:
+        provider.generate("test")
+
+        assert 'temperature' not in mock_create.call_args.kwargs
 
 
 # ============================================================================
@@ -320,6 +412,45 @@ def test_generate_authentication_error(mock_anthropic_client, minimal_config):
     ):
         with pytest.raises(RuntimeError, match="authentication failed"):
             provider.generate("test")
+
+
+def _not_found():
+    from anthropic import NotFoundError
+
+    return NotFoundError("model not found", response=Mock(), body=None)
+
+
+@pytest.mark.unit
+def test_generate_retired_model_names_date_and_fix(mock_anthropic_client):
+    """A 404 for a retired model says when it retired and what to use."""
+    provider = AnthropicProvider(
+        {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"}
+    )
+
+    with patch.object(provider.client.messages, 'create', side_effect=_not_found()):
+        with pytest.raises(RuntimeError) as excinfo:
+            provider.generate("test")
+
+    message = str(excinfo.value)
+    assert "'claude-sonnet-4-5' was retired by Anthropic on 2026-11-30" in message
+    assert "providers.anthropic.model to 'claude-sonnet-5-5'" in message
+    assert "~/.hai/config.yaml" in message
+
+
+@pytest.mark.unit
+def test_generate_unknown_model_not_found(mock_anthropic_client):
+    """A 404 for a model hai doesn't know as retired says it was not found."""
+    provider = AnthropicProvider(
+        {"api_key": "sk-ant-test", "model": "claude-sonet-5-5"}
+    )
+
+    with patch.object(provider.client.messages, 'create', side_effect=_not_found()):
+        with pytest.raises(RuntimeError) as excinfo:
+            provider.generate("test")
+
+    message = str(excinfo.value)
+    assert "'claude-sonet-5-5' was not found" in message
+    assert "providers.anthropic.model to 'claude-sonnet-5-5'" in message
 
 
 @pytest.mark.unit
@@ -488,6 +619,7 @@ def test_generate_with_system_prompt_parameter(mock_anthropic_client, minimal_co
 
     mock_response = Mock()
     mock_content_block = Mock()
+    mock_content_block.type = "text"
     mock_content_block.text = '{"command": "ls -la"}'
     mock_response.content = [mock_content_block]
 
@@ -512,6 +644,7 @@ def test_generate_system_prompt_overrides_default(mock_anthropic_client, minimal
 
     mock_response = Mock()
     mock_content_block = Mock()
+    mock_content_block.type = "text"
     mock_content_block.text = "response"
     mock_response.content = [mock_content_block]
 
@@ -539,6 +672,7 @@ def test_generate_system_prompt_with_context(mock_anthropic_client, minimal_conf
 
     mock_response = Mock()
     mock_content_block = Mock()
+    mock_content_block.type = "text"
     mock_content_block.text = '{"command": "git status"}'
     mock_response.content = [mock_content_block]
 
@@ -561,6 +695,7 @@ def test_generate_without_system_prompt_uses_default(mock_anthropic_client, mini
 
     mock_response = Mock()
     mock_content_block = Mock()
+    mock_content_block.type = "text"
     mock_content_block.text = "echo hello"
     mock_response.content = [mock_content_block]
 
@@ -583,6 +718,7 @@ def test_generate_empty_system_prompt(mock_anthropic_client, minimal_config):
 
     mock_response = Mock()
     mock_content_block = Mock()
+    mock_content_block.type = "text"
     mock_content_block.text = "response"
     mock_response.content = [mock_content_block]
 

@@ -33,6 +33,7 @@ def validate_config_dict(config_dict: dict):
 
 # The one place the default model is named; hai_sh/data/models.yaml must agree
 # (tests/unit/test_models.py checks it).
+from hai_sh.providers.anthropic_models import DEFAULT_ANTHROPIC_MODEL  # noqa: E402
 from hai_sh.providers.ollama import DEFAULT_OLLAMA_MODEL  # noqa: E402
 
 # Default configuration values
@@ -45,7 +46,7 @@ DEFAULT_CONFIG = {
             "base_url": None,
         },
         "anthropic": {
-            "model": "claude-sonnet-4-5",
+            "model": DEFAULT_ANTHROPIC_MODEL,
         },
         "ollama": {
             "base_url": "http://localhost:11434",
@@ -350,6 +351,14 @@ def validate_config(config: dict) -> list[str]:
                     "Anthropic provider configured but 'api_key' not set. "
                     "Set ANTHROPIC_API_KEY environment variable or add to config."
                 )
+
+            from hai_sh.providers.anthropic_models import retired_model_warning
+
+            retired = retired_model_warning(
+                config["providers"]["anthropic"].get("model")
+            )
+            if retired:
+                warnings.append(retired)
 
     return warnings
 

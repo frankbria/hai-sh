@@ -362,6 +362,22 @@ def test_validate_config_missing_api_key():
 
 
 @pytest.mark.unit
+def test_validate_config_warns_on_retired_anthropic_model():
+    """The fallback validator also names a retired Anthropic model and the fix."""
+    config = {
+        "provider": "anthropic",
+        "providers": {
+            "anthropic": {"api_key": "sk-ant-x", "model": "claude-sonnet-4-5"},
+        },
+    }
+
+    warnings = validate_config(config)
+    retired = [w for w in warnings if "retired" in w]
+    assert len(retired) == 1
+    assert "claude-sonnet-5-5" in retired[0]
+
+
+@pytest.mark.unit
 def test_get_provider_config_default():
     """Test getting provider config using default provider."""
     config = {
