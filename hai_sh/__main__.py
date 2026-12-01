@@ -1062,7 +1062,7 @@ def main():
                 for line in lines:
                     print(line, file=sys.stderr)
                 return 1
-            choice = model_flow.ollama_unavailable_flow(config, lines)
+            choice = model_flow.ollama_unavailable_flow(config, lines, config_path)
             if choice is None:
                 return 1
             provider, provider_name = choice

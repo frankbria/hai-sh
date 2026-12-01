@@ -274,3 +274,70 @@ def test_cloud_offer_respects_include_history_false(capsys, monkeypatch):
     monkeypatch.setattr(model_flow, "ask", lambda *a, **k: "n")
     model_flow.offer_cloud(config)
     assert "recent commands" not in capsys.readouterr().out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "config_path, named", [(None, "~/.hai/config.yaml"), ("/tmp/other.yaml", "/tmp/other.yaml")]
+)
+def test_cloud_offer_skips_anthropic_on_a_retired_model(config_path, named, capsys, monkeypatch):
+    """
+    The Ollama-unavailable fallback offers Anthropic even when it is not in
+    the provider priority, so the start-up check never warned about a retired
+    model there; accepting the offer then failed with a 404. The offer now
+    says why Anthropic is skipped, names the file to fix, and moves on to the
+    next configured provider without asking about Anthropic.
+    """
+    from pathlib import Path
+
+    from hai_sh import model_flow
+
+    monkeypatch.setattr(
+        model_flow.m,
+        "configured_cloud_providers",
+        lambda c: [("openai", {"api_key": "x"}), ("anthropic", {"api_key": "y", "model": "claude-sonnet-4-5"})],
+    )
+    asked = []
+    monkeypatch.setattr(model_flow, "ask", lambda q, *a, **k: asked.append(q) or "n")
+    path = Path(config_path) if config_path else None
+    assert model_flow.offer_cloud({}, path) is None
+    out = capsys.readouterr().out
+    assert "Anthropic is set up, but not offered" in out
+    assert "claude-sonnet-4-5" in out and "claude-sonnet-5-5" in out
+    assert named in out
+    assert asked == ["Use OpenAI for this question only?"]
+
+
+@pytest.mark.unit
+def test_cloud_offer_still_offers_anthropic_on_a_current_model(capsys, monkeypatch):
+    from hai_sh import model_flow
+
+    monkeypatch.setattr(
+        model_flow.m,
+        "configured_cloud_providers",
+        lambda c: [("anthropic", {"api_key": "y", "model": "claude-sonnet-5-5"})],
+    )
+    asked = []
+    monkeypatch.setattr(model_flow, "ask", lambda q, *a, **k: asked.append(q) or "n")
+    assert model_flow.offer_cloud({}) is None
+    assert "not offered" not in capsys.readouterr().out
+    assert asked == ["Use Anthropic for this question only?"]
+
+
+@pytest.mark.unit
+def test_ollama_unavailable_flow_passes_the_config_path(capsys, monkeypatch):
+    from pathlib import Path
+
+    from hai_sh import model_flow
+
+    monkeypatch.setattr(
+        model_flow.m,
+        "configured_cloud_providers",
+        lambda c: [("anthropic", {"api_key": "y", "model": "claude-sonnet-4-5"})],
+    )
+    monkeypatch.setattr(model_flow, "ask", lambda *a, **k: "y")
+    choice = model_flow.ollama_unavailable_flow({}, ["Ollama is not running."], Path("/tmp/c.yaml"))
+    assert choice is None
+    out = capsys.readouterr().out
+    assert "Ollama is not running." in out
+    assert "/tmp/c.yaml" in out
