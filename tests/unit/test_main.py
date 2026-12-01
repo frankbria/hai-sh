@@ -1122,6 +1122,34 @@ def test_suggest_only_names_the_retired_model_when_ollama_is_down_too():
 
 
 @pytest.mark.unit
+def test_suggest_only_names_the_retired_model_without_ollama_in_the_chain():
+    """
+    With only a retired Anthropic model configured, nothing is left after the
+    fallback skips it. The JSON on stdout must still name the retirement,
+    since the shell integration may not show stderr.
+    """
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+    argv = ['hai', '--suggest-only', 'list', 'files']
+
+    with patch('sys.argv', argv):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.load_config', return_value=config):
+                with patch(
+                    'hai_sh.__main__.get_available_provider',
+                    side_effect=ConfigLoadError('No provider is available'),
+                ):
+                    with patch('sys.stderr', new_callable=io.StringIO):
+                        with patch('sys.stdout', new_callable=io.StringIO) as out:
+                            code = main()
+
+    assert code == 0
+    conversation = json.loads(out.getvalue())['conversation']
+    assert "'claude-sonnet-4-5' was retired" in conversation
+    assert "'claude-sonnet-5-5'" in conversation
+    assert "No provider is available" in conversation
+
+
+@pytest.mark.unit
 def test_main_retired_warning_names_the_config_file_in_use():
     """A standard run with --config names that file in the fix."""
     config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}

@@ -819,3 +819,75 @@ def test_generate_empty_system_prompt(mock_anthropic_client, minimal_config):
         call_args = mock_create.call_args
         system_msg = call_args.kwargs['system']
         assert "helpful terminal assistant" in system_msg
+
+
+def _bad_request(message):
+    from anthropic import BadRequestError
+
+    return BadRequestError(message, response=Mock(), body=None)
+
+
+@pytest.mark.unit
+def test_generate_behind_gateway_retries_without_thinking_it_rejects(
+    mock_anthropic_client, monkeypatch
+):
+    """A gateway that rejects the thinking value gets the request again
+    without it, instead of failing every call."""
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com/v1")
+    provider = AnthropicProvider(
+        {"api_key": "sk-ant-test", "model": "claude-sonnet-5-5"}
+    )
+    mock_response = Mock()
+    mock_response.content = [_block("text", "ok")]
+
+    with patch.object(
+        provider.client.messages,
+        'create',
+        side_effect=[_bad_request("thinking.type: unknown value"), mock_response],
+    ) as mock_create:
+        assert provider.generate("test") == "ok"
+
+    first, second = mock_create.call_args_list
+    assert first.kwargs['extra_body'] == {"thinking": {"type": "between_tools"}}
+    assert 'extra_body' not in second.kwargs
+    assert second.kwargs['model'] == "claude-sonnet-5-5"
+
+
+@pytest.mark.unit
+def test_generate_on_anthropic_api_reports_a_thinking_400(mock_anthropic_client):
+    """On Anthropic's own API the value is accepted, so a 400 about it is
+    a real error and is reported, not retried."""
+    provider = AnthropicProvider(
+        {"api_key": "sk-ant-test", "model": "claude-sonnet-5-5"}
+    )
+
+    with patch.object(
+        provider.client.messages,
+        'create',
+        side_effect=_bad_request("thinking.type: unknown value"),
+    ) as mock_create:
+        with pytest.raises(RuntimeError, match="Anthropic API error"):
+            provider.generate("test")
+
+    assert mock_create.call_count == 1
+
+
+@pytest.mark.unit
+def test_generate_behind_gateway_reports_other_400s(
+    mock_anthropic_client, monkeypatch
+):
+    """Only a 400 about thinking is retried behind a gateway."""
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com/v1")
+    provider = AnthropicProvider(
+        {"api_key": "sk-ant-test", "model": "claude-sonnet-5-5"}
+    )
+
+    with patch.object(
+        provider.client.messages,
+        'create',
+        side_effect=_bad_request("max_tokens: too large"),
+    ) as mock_create:
+        with pytest.raises(RuntimeError, match="Anthropic API error"):
+            provider.generate("test")
+
+    assert mock_create.call_count == 1

@@ -1051,6 +1051,10 @@ def main():
             chain = config.get('provider_priority') or [config.get('provider', 'ollama')]
             lines = model_flow.ollama_unavailable_lines(config) if 'ollama' in chain else None
             if lines is None:
+                if args.suggest_only and retired:
+                    # The bindings may drop stderr; the JSON is all they show.
+                    print(model_flow.suggest_only_json(f"{retired} {e}"))
+                    return 0
                 handle_provider_error(str(e))
                 return 1
             if args.suggest_only:

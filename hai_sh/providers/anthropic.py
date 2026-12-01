@@ -13,6 +13,7 @@ try:
         Anthropic,
         APIError,
         AuthenticationError,
+        BadRequestError,
         NotFoundError,
         RateLimitError,
     )
@@ -130,7 +131,18 @@ class AnthropicProvider(BaseLLMProvider):
                 # Sent as a raw body field: older SDKs don't know this value.
                 request["extra_body"] = {"thinking": {"type": "between_tools"}}
 
-            response = self.client.messages.create(**request)
+            try:
+                response = self.client.messages.create(**request)
+            except BadRequestError as e:
+                # A gateway (ANTHROPIC_BASE_URL) may not know this thinking
+                # value. Ask once more without it, so hai still works there;
+                # Anthropic's own API takes it, so a 400 there is reported.
+                if "extra_body" not in request or not uses_custom_endpoint():
+                    raise
+                if "thinking" not in str(e).lower():
+                    raise
+                del request["extra_body"]
+                response = self.client.messages.create(**request)
             return self._reply_text(response)
 
         except AuthenticationError as e:
