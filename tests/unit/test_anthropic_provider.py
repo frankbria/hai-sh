@@ -357,6 +357,49 @@ def test_generate_no_text_names_stop_reason(mock_anthropic_client, minimal_confi
 
 
 @pytest.mark.unit
+def test_generate_empty_text_block_returns_empty(mock_anthropic_client, minimal_config):
+    """An empty text block gives back "", so the caller's parse retries."""
+    provider = AnthropicProvider(minimal_config)
+
+    mock_response = Mock()
+    mock_response.content = [_block("text", "  \n")]
+
+    with patch.object(provider.client.messages, 'create', return_value=mock_response):
+        assert provider.generate("test") == ""
+
+
+@pytest.mark.unit
+def test_empty_text_reply_is_retried(mock_anthropic_client, minimal_config):
+    """generate_with_retry asks again after an empty reply."""
+    from hai_sh.prompt import generate_with_retry
+
+    provider = AnthropicProvider(minimal_config)
+    empty = Mock()
+    empty.content = [_block("text", "")]
+    good = Mock()
+    good.content = [_block(
+        "text",
+        '{"explanation": "Listing files", "command": "ls", "confidence": 90}',
+    )]
+
+    with patch.object(provider.client.messages, 'create',
+                      side_effect=[empty, good]) as mock_create, \
+            patch("time.sleep"):
+        result = generate_with_retry(provider, "list files")
+
+    assert result["command"] == "ls"
+    assert mock_create.call_count == 2
+
+
+@pytest.mark.unit
+def test_temperature_attribute_kept(mock_anthropic_client):
+    """temperature stays readable on the provider, though it is not sent."""
+    assert AnthropicProvider({"api_key": "sk-ant-test"}).temperature == 0.7
+    provider = AnthropicProvider({"api_key": "sk-ant-test", "temperature": 0.2})
+    assert provider.temperature == 0.2
+
+
+@pytest.mark.unit
 def test_generate_other_model_gets_no_thinking_setting(mock_anthropic_client):
     """Only models that take between_tools are sent it."""
     provider = AnthropicProvider(

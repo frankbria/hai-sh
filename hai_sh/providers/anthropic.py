@@ -80,6 +80,8 @@ class AnthropicProvider(BaseLLMProvider):
         # Store model configuration
         self.model = self.config.get("model", DEFAULT_ANTHROPIC_MODEL)
         self.max_tokens = self.config.get("max_tokens", 1000)
+        # Kept for callers that read it; never sent (see generate).
+        self.temperature = self.config.get("temperature", 0.7)
 
     def generate(
         self,
@@ -149,23 +151,25 @@ class AnthropicProvider(BaseLLMProvider):
         Join the text blocks of a reply.
 
         A reply can open with a ``thinking`` block, which has no text, so
-        blocks are picked by type rather than by position.
+        blocks are picked by type rather than by position. A text block that
+        is empty gives back an empty string, so the caller's parse fails and
+        ``generate_with_retry`` asks again, as it did before.
 
         Raises:
-            RuntimeError: If the reply holds no text, naming its stop reason.
+            RuntimeError: If the reply holds no text block at all (a refusal,
+                or a reply cut off while thinking), naming its stop reason.
         """
         texts = [
             block.text
             for block in response.content
             if getattr(block, "type", None) == "text"
         ]
-        text = "".join(texts).strip()
-        if not text:
+        if not texts:
             stop_reason = getattr(response, "stop_reason", None)
             raise RuntimeError(
                 f"Anthropic returned no text (stop_reason: {stop_reason})"
             )
-        return text
+        return "".join(texts).strip()
 
     def _model_not_found_message(self, error: Exception) -> str:
         """Explain a 404, naming the model and how to change it."""
