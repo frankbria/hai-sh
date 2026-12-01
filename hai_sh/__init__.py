@@ -114,7 +114,7 @@ def __getattr__(name):
     return getattr(importlib.import_module(module), name)
 
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 __all__ = [
     "__version__",
     "get_hai_dir",
