@@ -499,6 +499,26 @@ def test_generate_unknown_model_not_found(mock_anthropic_client):
 
 
 @pytest.mark.unit
+def test_generate_default_model_not_found_points_past_the_model(mock_anthropic_client):
+    """A 404 for the default model does not suggest the same model again;
+    it names the key's access and the endpoint instead."""
+    provider = AnthropicProvider(
+        {"api_key": "sk-ant-test", "model": "claude-sonnet-5-5"}
+    )
+
+    with patch.object(provider.client.messages, 'create', side_effect=_not_found()):
+        with pytest.raises(RuntimeError) as excinfo:
+            provider.generate("test")
+
+    message = str(excinfo.value)
+    assert "'claude-sonnet-5-5' was not found" in message
+    assert "to 'claude-sonnet-5-5'" not in message
+    assert "API key" in message
+    assert "ANTHROPIC_BASE_URL" in message
+    assert "another model" in message
+
+
+@pytest.mark.unit
 def test_generate_rate_limit_error(mock_anthropic_client, minimal_config):
     """Test generate handles rate limit errors."""
     from anthropic import RateLimitError

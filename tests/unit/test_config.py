@@ -1029,3 +1029,55 @@ def test_get_available_provider_falls_back_past_a_malformed_anthropic_section():
 
     assert result.provider is ollama
     assert result.provider_name == "ollama"
+
+
+# --- A retired model behind a custom endpoint (PR #139, eighth review) ---
+
+
+@pytest.mark.unit
+def test_check_provider_availability_leaves_a_retired_model_to_a_gateway(monkeypatch):
+    """Behind ANTHROPIC_BASE_URL (a gateway that may still serve the model),
+    the provider is built and asked, not refused on its name."""
+    from unittest.mock import MagicMock, patch
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com")
+    gateway = MagicMock()
+    gateway.check_availability.return_value = (True, None)
+    with patch("hai_sh.providers.get_provider", return_value=gateway) as get_provider:
+        success, provider, error = check_provider_availability(
+            "anthropic", {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"}
+        )
+
+    assert success is True
+    assert provider is gateway
+    get_provider.assert_called_once()
+
+
+@pytest.mark.unit
+def test_anthropics_own_base_url_still_refuses_a_retired_model(monkeypatch):
+    """Setting ANTHROPIC_BASE_URL to Anthropic's own API is not a gateway."""
+    from unittest.mock import patch
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/")
+    with patch("hai_sh.providers.get_provider") as get_provider:
+        success, _provider, error = check_provider_availability(
+            "anthropic", {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"}
+        )
+
+    assert success is False
+    assert "retired" in error
+    get_provider.assert_not_called()
+
+
+@pytest.mark.unit
+def test_retired_model_notice_is_silent_behind_a_gateway(monkeypatch):
+    """No warning about a retired model the gateway may still serve."""
+    from hai_sh.config import retired_model_notice
+
+    config = {
+        "provider": "anthropic",
+        "providers": {"anthropic": {"model": "claude-sonnet-4-5"}},
+    }
+    assert retired_model_notice(config) is not None
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com")
+    assert retired_model_notice(config) is None

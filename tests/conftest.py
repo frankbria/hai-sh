@@ -424,3 +424,11 @@ def _isolated_home(tmp_path_factory, monkeypatch):
 def _no_inherited_histfile(monkeypatch):
     """A HISTFILE exported by the developer's shell must not leak into tests."""
     monkeypatch.delenv("HISTFILE", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_anthropic_base_url(monkeypatch):
+    """An ANTHROPIC_BASE_URL from the developer's shell (a gateway) turns off
+    the retired-model checks, so it must not leak into tests. Tests that need
+    one set it themselves."""
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)

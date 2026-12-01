@@ -173,6 +173,16 @@ class AnthropicProvider(BaseLLMProvider):
 
     def _model_not_found_message(self, error: Exception) -> str:
         """Explain a 404, naming the model and how to change it."""
+        if self.model == DEFAULT_ANTHROPIC_MODEL:
+            # Suggesting the model that just failed would send the user in a
+            # circle: the key, or the endpoint, does not reach it.
+            return (
+                f"Anthropic model '{self.model}' was not found. Check that "
+                f"your API key has access to it, and that ANTHROPIC_BASE_URL, "
+                f"if set, points to an endpoint that serves it; or set "
+                f"providers.anthropic.model to another model in "
+                f"~/.hai/config.yaml (or the file --config names). ({error})"
+            )
         retired_on = retirement_date(self.model)
         if retired_on:
             reason = f"was retired by Anthropic on {retired_on}"

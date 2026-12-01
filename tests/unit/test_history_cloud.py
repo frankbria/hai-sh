@@ -325,6 +325,25 @@ def test_cloud_offer_still_offers_anthropic_on_a_current_model(capsys, monkeypat
 
 
 @pytest.mark.unit
+def test_cloud_offer_offers_a_retired_model_behind_a_gateway(capsys, monkeypatch):
+    """Behind ANTHROPIC_BASE_URL a gateway may still serve the model, so
+    Anthropic is offered and the gateway's own answer decides."""
+    from hai_sh import model_flow
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com")
+    monkeypatch.setattr(
+        model_flow.m,
+        "configured_cloud_providers",
+        lambda c: [("anthropic", {"api_key": "y", "model": "claude-sonnet-4-5"})],
+    )
+    asked = []
+    monkeypatch.setattr(model_flow, "ask", lambda q, *a, **k: asked.append(q) or "n")
+    assert model_flow.offer_cloud({}) is None
+    assert "not offered" not in capsys.readouterr().out
+    assert asked == ["Use Anthropic for this question only?"]
+
+
+@pytest.mark.unit
 def test_ollama_unavailable_flow_passes_the_config_path(capsys, monkeypatch):
     from pathlib import Path
 

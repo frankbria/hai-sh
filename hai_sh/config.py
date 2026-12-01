@@ -695,7 +695,9 @@ def check_provider_availability(
         # A retired model fails every request, so the chain moves on to the
         # next provider instead of stopping on a 404 later. Kept short: the
         # fallback line cuts the reason at 50 characters.
-        from hai_sh.providers.anthropic_models import retirement_date
+        # A custom endpoint (ANTHROPIC_BASE_URL) may still serve it, so the
+        # check is skipped there and the endpoint's own answer decides.
+        from hai_sh.providers.anthropic_models import retired_on_this_endpoint
 
         # A malformed section (a YAML list, say) is left to get_provider
         # below, whose errors the chain already handles.
@@ -704,7 +706,7 @@ def check_provider_availability(
             if isinstance(provider_config, dict)
             else None
         )
-        if retirement_date(model):
+        if retired_on_this_endpoint(model):
             return False, None, f"model '{model}' is retired"
 
     try:

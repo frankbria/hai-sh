@@ -6,7 +6,9 @@ them without importing the Anthropic SDK, which starting hai must not load
 (tests/unit/test_performance.py).
 """
 
+import os
 from typing import Optional
+from urllib.parse import urlparse
 
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
 """The model hai uses when the config names none."""
@@ -17,6 +19,9 @@ RETIRED_ANTHROPIC_MODELS = {
 }
 """Models Anthropic has retired, with the retirement date. A request to one
 returns 404, so hai names it and says how to move on."""
+
+ANTHROPIC_API_HOST = "api.anthropic.com"
+"""Anthropic's own API host, where a retired model is known to fail."""
 
 THINKING_OFF_MODELS = ("claude-sonnet-5-5",)
 """Models that take ``thinking: {"type": "between_tools"}``, their lowest
@@ -37,14 +42,41 @@ def retirement_date(model: object) -> Optional[str]:
     return RETIRED_ANTHROPIC_MODELS.get(model)
 
 
+def uses_custom_endpoint() -> bool:
+    """Whether requests go somewhere other than Anthropic's own API.
+
+    The Anthropic SDK sends them to ``ANTHROPIC_BASE_URL`` when it is set
+    (a gateway or proxy). Such an endpoint may still serve a model that
+    Anthropic retired, so hai does not judge the model there: the endpoint's
+    own 404 does, and names it. Anthropic's own address, set explicitly,
+    is not a custom endpoint.
+    """
+    base_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
+    if not base_url:
+        return False
+    return (urlparse(base_url).hostname or "").lower() != ANTHROPIC_API_HOST
+
+
+def retired_on_this_endpoint(model: object) -> Optional[str]:
+    """The retirement date of ``model`` if requests to it will fail.
+
+    None when it is not retired, or when a custom endpoint is in use
+    (``uses_custom_endpoint``), whose own answer decides.
+    """
+    if uses_custom_endpoint():
+        return None
+    return retirement_date(model)
+
+
 def retired_model_warning(model: object, config_path: object = None) -> Optional[str]:
     """
     A config warning for a retired model, or None if it is not retired.
 
     ``config_path`` is the config file the fix should name (the one --config
-    loaded); None names the default, ``~/.hai/config.yaml``.
+    loaded); None names the default, ``~/.hai/config.yaml``. None too when
+    ``ANTHROPIC_BASE_URL`` points elsewhere (``uses_custom_endpoint``).
     """
-    retired_on = retirement_date(model)
+    retired_on = retired_on_this_endpoint(model)
     if not retired_on:
         return None
     return (
