@@ -49,12 +49,18 @@ def uses_custom_endpoint() -> bool:
     (a gateway or proxy). Such an endpoint may still serve a model that
     Anthropic retired, so hai does not judge the model there: the endpoint's
     own 404 does, and names it. Anthropic's own address, set explicitly,
-    is not a custom endpoint.
+    is not a custom endpoint. An address that cannot be parsed is not
+    Anthropic's either, so it counts as custom: this check never raises,
+    and the provider reports the bad address when it is used.
     """
     base_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
     if not base_url:
         return False
-    return (urlparse(base_url).hostname or "").lower() != ANTHROPIC_API_HOST
+    try:
+        host = urlparse(base_url).hostname
+    except ValueError:
+        return True
+    return (host or "").lower() != ANTHROPIC_API_HOST
 
 
 def retired_on_this_endpoint(model: object) -> Optional[str]:

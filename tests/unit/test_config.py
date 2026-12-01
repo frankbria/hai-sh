@@ -1081,3 +1081,52 @@ def test_retired_model_notice_is_silent_behind_a_gateway(monkeypatch):
     assert retired_model_notice(config) is not None
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com")
     assert retired_model_notice(config) is None
+
+
+# An ANTHROPIC_BASE_URL that urlparse cannot read (an unclosed IPv6
+# bracket) must not stop hai before the fallback runs. It is not
+# Anthropic's own address, so it counts as a custom endpoint.
+MALFORMED_BASE_URL = "http://[::1"
+
+
+def test_uses_custom_endpoint_treats_an_unreadable_base_url_as_custom(monkeypatch):
+    from hai_sh.providers.anthropic_models import uses_custom_endpoint
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", MALFORMED_BASE_URL)
+    assert uses_custom_endpoint() is True
+
+
+def test_retired_model_notice_survives_an_unreadable_base_url(monkeypatch):
+    from hai_sh.config import retired_model_notice
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", MALFORMED_BASE_URL)
+    config = {
+        "provider": "anthropic",
+        "providers": {"anthropic": {"model": "claude-sonnet-4-5"}},
+    }
+    assert retired_model_notice(config) is None
+
+
+def test_get_available_provider_falls_back_with_an_unreadable_base_url(monkeypatch):
+    from unittest.mock import MagicMock, patch
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", MALFORMED_BASE_URL)
+    config = {
+        "provider_priority": ["anthropic", "ollama"],
+        "providers": {
+            "anthropic": {"model": "claude-sonnet-4-5"},
+            "ollama": {"base_url": "http://localhost:11434", "model": "llama3.2"},
+        },
+    }
+    ollama = MagicMock()
+    ollama.check_availability.return_value = (True, None)
+
+    def fake_get_provider(name, provider_config):
+        if name == "ollama":
+            return ollama
+        raise ValueError("Invalid IPv6 URL")
+
+    with patch("hai_sh.providers.get_provider", side_effect=fake_get_provider):
+        result = get_available_provider(config)
+
+    assert result.provider is ollama
