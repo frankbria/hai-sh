@@ -1054,7 +1054,10 @@ def main():
                 handle_provider_error(str(e))
                 return 1
             if args.suggest_only:
-                print(model_flow.suggest_only_json(model_flow.ollama_unavailable_message(lines)))
+                # The shell integration shows only this JSON, so a retired
+                # Anthropic model the fallback skipped must be named here too.
+                shown = ([retired] if retired else []) + lines
+                print(model_flow.suggest_only_json(model_flow.ollama_unavailable_message(shown)))
                 return 0
             if len(chain) > 1:
                 handle_provider_error(str(e))

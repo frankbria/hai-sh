@@ -3,6 +3,7 @@ Tests for __main__.py CLI module.
 """
 
 import io
+import json
 import sys
 from unittest.mock import Mock, patch
 
@@ -23,6 +24,7 @@ from hai_sh.__main__ import (
     main,
     print_error,
 )
+from hai_sh.config import ConfigError as ConfigLoadError
 
 
 # ============================================================================
@@ -1081,6 +1083,42 @@ def test_main_no_retired_warning_with_suggest_only():
     output = _run_main_with_config(config, ['hai', '--suggest-only', 'list', 'files'])
 
     assert "Config warning" not in output
+
+
+@pytest.mark.unit
+def test_suggest_only_names_the_retired_model_when_ollama_is_down_too():
+    """
+    With a retired Anthropic model first and Ollama stopped, the fallback skips
+    Anthropic and finds nothing. The shell integration reads only the JSON on
+    stdout, so the retirement must be in it, not only the Ollama diagnostic.
+    """
+    config = {
+        'provider': 'anthropic',
+        'provider_priority': ['anthropic', 'ollama'],
+        'providers': dict(_RETIRED_ANTHROPIC),
+    }
+    argv = ['hai', '--suggest-only', 'list', 'files']
+
+    with patch('sys.argv', argv):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.load_config', return_value=config):
+                with patch(
+                    'hai_sh.__main__.get_available_provider',
+                    side_effect=ConfigLoadError('No provider is available'),
+                ):
+                    with patch(
+                        'hai_sh.model_flow.ollama_unavailable_lines',
+                        return_value=["Ollama isn't running."],
+                    ):
+                        with patch('sys.stderr', new_callable=io.StringIO):
+                            with patch('sys.stdout', new_callable=io.StringIO) as out:
+                                code = main()
+
+    assert code == 0
+    conversation = json.loads(out.getvalue())['conversation']
+    assert "'claude-sonnet-4-5' was retired" in conversation
+    assert "'claude-sonnet-5-5'" in conversation
+    assert "Ollama isn't running." in conversation
 
 
 @pytest.mark.unit
