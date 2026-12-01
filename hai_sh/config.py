@@ -691,6 +691,16 @@ def check_provider_availability(
     # Import here to avoid circular imports
     from hai_sh.providers import get_provider
 
+    if provider_name == "anthropic":
+        # A retired model fails every request, so the chain moves on to the
+        # next provider instead of stopping on a 404 later. Kept short: the
+        # fallback line cuts the reason at 50 characters.
+        from hai_sh.providers.anthropic_models import retirement_date
+
+        model = provider_config.get("model")
+        if retirement_date(model):
+            return False, None, f"model '{model}' is retired"
+
     try:
         # Attempt to instantiate the provider
         provider = get_provider(provider_name, provider_config)

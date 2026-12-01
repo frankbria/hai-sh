@@ -898,3 +898,96 @@ def test_retired_model_notice_names_the_given_config_file(tmp_path):
 
     assert f"in {custom}" in retired_model_notice(config, config_path=custom)
     assert "in ~/.hai/config.yaml" in retired_model_notice(config)
+
+
+# --- A retired Anthropic model in the priority chain (PR #139 review) ---
+
+
+@pytest.mark.unit
+def test_check_provider_availability_refuses_a_retired_anthropic_model():
+    """A retired model fails every request, so the provider is not available.
+
+    It is refused before the provider is built: no request is made to learn
+    what the config already says.
+    """
+    from unittest.mock import patch
+
+    with patch("hai_sh.providers.get_provider") as get_provider:
+        success, provider, error = check_provider_availability(
+            "anthropic", {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"}
+        )
+
+    assert success is False
+    assert provider is None
+    assert "claude-sonnet-4-5" in error
+    assert "retired" in error
+    get_provider.assert_not_called()
+
+
+@pytest.mark.unit
+def test_get_available_provider_falls_back_past_a_retired_anthropic_model():
+    """With Anthropic first on a retired model, the next provider answers."""
+    from unittest.mock import MagicMock, patch
+
+    ollama = MagicMock()
+    ollama.check_availability.return_value = (True, None)
+    calls = []
+
+    def fake_get_provider(name, provider_config):
+        calls.append(name)
+        return ollama
+
+    config = {
+        "provider_priority": ["anthropic", "ollama"],
+        "providers": {
+            "anthropic": {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"},
+            "ollama": {"base_url": "http://localhost:11434", "model": "qwen3"},
+        },
+    }
+    fallbacks = []
+    with patch("hai_sh.providers.get_provider", side_effect=fake_get_provider):
+        result = get_available_provider(
+            config, on_fallback=lambda *args: fallbacks.append(args)
+        )
+
+    assert result.provider_name == "ollama"
+    assert result.provider is ollama
+    assert calls == ["ollama"]
+    assert [name for name, _ in result.failed_providers] == ["anthropic"]
+    # The fallback line is cut at 50 characters: the model's name must fit
+    failed, error, next_provider = fallbacks[0]
+    assert (failed, next_provider) == ("anthropic", "ollama")
+    assert "claude-sonnet-4-5" in error[:50]
+
+
+@pytest.mark.unit
+def test_get_available_provider_keeps_anthropic_on_a_current_model():
+    """Only a retired model is skipped; a current one is used as before."""
+    from unittest.mock import MagicMock, patch
+
+    anthropic = MagicMock(spec=["is_available"])
+    anthropic.is_available.return_value = True
+    config = {
+        "provider_priority": ["anthropic", "ollama"],
+        "providers": {
+            "anthropic": {"api_key": "sk-ant-test", "model": "claude-sonnet-5-5"},
+        },
+    }
+    with patch("hai_sh.providers.get_provider", return_value=anthropic):
+        result = get_available_provider(config)
+
+    assert result.provider_name == "anthropic"
+    assert result.had_fallback is False
+
+
+@pytest.mark.unit
+def test_get_available_provider_names_the_retired_model_when_nothing_else_works():
+    """With Anthropic alone, the error says why it was refused."""
+    config = {
+        "provider_priority": ["anthropic"],
+        "providers": {
+            "anthropic": {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"},
+        },
+    }
+    with pytest.raises(ConfigError, match="claude-sonnet-4-5.*retired"):
+        get_available_provider(config)
