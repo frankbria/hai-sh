@@ -499,6 +499,31 @@ def test_generate_unknown_model_not_found(mock_anthropic_client):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("model", ["claude-sonnet-4-5", "claude-sonnet-5-5", "my-model"])
+def test_generate_not_found_behind_gateway_names_the_endpoint(
+    mock_anthropic_client, monkeypatch, model
+):
+    """Behind a gateway the 404 is the gateway's: hai does not blame
+    Anthropic's retirement, which the gateway may not follow, and does not
+    send the user to a model the gateway may not serve either."""
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com/v1")
+    provider = AnthropicProvider({"api_key": "sk-ant-test", "model": model})
+
+    with patch.object(provider.client.messages, 'create', side_effect=_not_found()):
+        with pytest.raises(RuntimeError) as excinfo:
+            provider.generate("test")
+
+    message = str(excinfo.value)
+    assert f"'{model}' was not served by the endpoint at ANTHROPIC_BASE_URL" in message
+    # The URL itself is not repeated: it can carry credentials.
+    assert "gateway.example.com" not in message
+    assert "retired" not in message
+    assert "to 'claude-sonnet-5-5'" not in message
+    assert "another model it serves" in message
+    assert "--config" in message
+
+
+@pytest.mark.unit
 def test_generate_default_model_not_found_points_past_the_model(mock_anthropic_client):
     """A 404 for the default model does not suggest the same model again;
     it names the key's access and the endpoint instead."""

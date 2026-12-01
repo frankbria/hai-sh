@@ -24,11 +24,11 @@ if TYPE_CHECKING:
     from hai_sh.schema import HaiConfig
 
 
-def validate_config_dict(config_dict: dict):
+def validate_config_dict(config_dict: dict, config_path: object = None):
     """hai_sh.schema.validate_config_dict, imported on first use."""
     from hai_sh.schema import validate_config_dict as validate
 
-    return validate(config_dict)
+    return validate(config_dict, config_path)
 
 
 # The one place the default model is named; hai_sh/data/models.yaml must agree
@@ -552,7 +552,7 @@ def load_config(
     # Use Pydantic validation if requested and available
     if use_pydantic and PYDANTIC_AVAILABLE:
         try:
-            validated_config, warnings = validate_config_dict(config)
+            validated_config, warnings = validate_config_dict(config, config_path)
             # Store warnings in the config object
             if warnings:
                 # For Pydantic model, we can't add arbitrary attributes

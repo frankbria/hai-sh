@@ -570,12 +570,16 @@ class HaiConfig(BaseModel):
         validate_assignment = True  # Validate on attribute assignment
 
 
-def validate_config_dict(config_dict: dict) -> tuple[HaiConfig, list[str]]:
+def validate_config_dict(
+    config_dict: dict, config_path: object = None
+) -> tuple[HaiConfig, list[str]]:
     """
     Validate configuration dictionary and return validated config with warnings.
 
     Args:
         config_dict: Raw configuration dictionary
+        config_path: The file it was read from, named in warnings that tell
+            the user to edit it (default: ~/.hai/config.yaml)
 
     Returns:
         tuple: (validated_config, warnings)
@@ -622,7 +626,7 @@ def validate_config_dict(config_dict: dict) -> tuple[HaiConfig, list[str]]:
                         "Set ANTHROPIC_API_KEY environment variable or add to config."
                     )
                 retired = retired_model_warning(
-                    validated_config.providers.anthropic.model
+                    validated_config.providers.anthropic.model, config_path
                 )
                 if retired:
                     warnings.append(retired)

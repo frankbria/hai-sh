@@ -525,6 +525,30 @@ provider: unknown_provider
 
 
 @pytest.mark.unit
+def test_load_config_retired_warning_names_the_loaded_file(tmp_path, monkeypatch):
+    """The retired-model warning points at the file load_config read, not
+    at ~/.hai/config.yaml, when another file was loaded."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    custom = tmp_path / "elsewhere" / "hai.yaml"
+    custom.parent.mkdir()
+    custom.write_text(
+        "provider: anthropic\n"
+        "providers:\n"
+        "  anthropic:\n"
+        "    api_key: sk-ant-test\n"
+        "    model: claude-sonnet-4-5\n"
+    )
+
+    config = load_config(config_path=custom, use_pydantic=True)
+
+    retired = [w for w in config._warnings if "was retired" in w]
+    assert len(retired) == 1
+    assert str(custom) in retired[0]
+    assert "~/.hai/config.yaml" not in retired[0]
+
+
+@pytest.mark.unit
 def test_load_config_deprecated_model_field_warning(tmp_path, monkeypatch):
     """Test that deprecated top-level model field triggers a warning."""
     import warnings
