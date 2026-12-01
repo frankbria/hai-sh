@@ -953,6 +953,10 @@ def main():
                 for warning in config_dict.pop("_warnings", []):
                     print(f"Config warning: {warning}", file=sys.stderr)
                 apply_cli_overrides(config_dict, args.provider, args.model, app_mode=True)
+                # After the overrides, so --model/--provider can clear it
+                retired = retired_model_notice(config_dict, app_mode=True)
+                if retired:
+                    print(f"Config warning: {retired}", file=sys.stderr)
                 # Repair bad context/memory values as the standard CLI does
                 for warning in check_context_and_memory(config_dict):
                     print(warning, file=sys.stderr)
@@ -982,8 +986,7 @@ def main():
                 print(warning, file=sys.stderr)
 
         # A retired Anthropic model fails every request; say so up front when
-        # Anthropic may be used this run (the app mode prints it with the
-        # other config warnings)
+        # Anthropic may be used this run (after the overrides, as app mode does)
         retired = retired_model_notice(config)
         if retired and not args.suggest_only:
             print(f"Config warning: {retired}", file=sys.stderr)

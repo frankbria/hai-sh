@@ -952,6 +952,58 @@ def test_app_mode_works_with_a_config_that_has_warnings(tmp_path):
     assert "api_key" in err.getvalue()  # the warning is still shown
 
 
+def _run_app_mode(tmp_path, yaml_text, extra_args):
+    """Run app mode on a config file up to the app itself; return (code, stderr)."""
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(yaml_text)
+    argv = ['hai', '--app-mode', '--config', str(cfg), *extra_args, 'hello']
+    with patch('sys.argv', argv):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.run_app_mode', return_value=0):
+                with patch('sys.stderr', new_callable=io.StringIO) as err:
+                    code = main()
+    return code, err.getvalue()
+
+
+_RETIRED_YAML = (
+    "provider: anthropic\n"
+    "providers:\n"
+    "  anthropic:\n"
+    "    api_key: sk-ant-x\n"
+    "    model: claude-sonnet-4-5\n"
+)
+
+
+@pytest.mark.unit
+def test_app_mode_warns_when_anthropic_model_is_retired(tmp_path):
+    """App mode names a retired configured model and the fix, once."""
+    code, err = _run_app_mode(tmp_path, _RETIRED_YAML, [])
+
+    assert code == 0, err
+    assert err.count("was retired") == 1
+    assert "Config warning: Anthropic model 'claude-sonnet-4-5' was retired" in err
+
+
+@pytest.mark.unit
+def test_app_mode_no_retired_warning_when_model_is_overridden(tmp_path):
+    """--model replaces the retired model for this run, so there is nothing to warn about."""
+    code, err = _run_app_mode(
+        tmp_path, _RETIRED_YAML, ['--provider', 'anthropic', '--model', 'claude-sonnet-5-5']
+    )
+
+    assert code == 0, err
+    assert "retired" not in err
+
+
+@pytest.mark.unit
+def test_app_mode_no_retired_warning_when_provider_is_overridden(tmp_path):
+    """--provider ollama means Anthropic is not used this run."""
+    code, err = _run_app_mode(tmp_path, _RETIRED_YAML, ['--provider', 'ollama'])
+
+    assert code == 0, err
+    assert "retired" not in err
+
+
 def _run_main_with_config(config, argv):
     """Run main() with ``config`` up to the model call (which fails), return stderr."""
     fallback = Mock()

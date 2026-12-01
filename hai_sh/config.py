@@ -336,36 +336,39 @@ def validate_config(config: dict) -> list[str]:
                 f"Provider '{provider}' selected but no configuration found in 'providers' section"
             )
 
-    # Check for API keys in OpenAI/Anthropic configs
-    if "providers" in config:
-        if "openai" in config["providers"]:
-            if "api_key" not in config["providers"]["openai"]:
+    # Check for API keys in OpenAI/Anthropic configs. A section that is not a
+    # mapping (e.g. ``anthropic: []``) has no key either, so it warns the same way.
+    # The retired-model warning is not given here: it depends on --provider and
+    # --model, which apply after loading (see retired_model_notice).
+    providers = config.get("providers")
+    if isinstance(providers, dict):
+        if "openai" in providers:
+            section = providers["openai"]
+            if not isinstance(section, dict) or "api_key" not in section:
                 warnings.append(
                     "OpenAI provider configured but 'api_key' not set. "
                     "Set OPENAI_API_KEY environment variable or add to config."
                 )
 
-        if "anthropic" in config["providers"]:
-            if "api_key" not in config["providers"]["anthropic"]:
+        if "anthropic" in providers:
+            section = providers["anthropic"]
+            if not isinstance(section, dict) or "api_key" not in section:
                 warnings.append(
                     "Anthropic provider configured but 'api_key' not set. "
                     "Set ANTHROPIC_API_KEY environment variable or add to config."
                 )
 
-            from hai_sh.providers.anthropic_models import retired_model_warning
-
-            retired = retired_model_warning(
-                config["providers"]["anthropic"].get("model")
-            )
-            if retired:
-                warnings.append(retired)
-
     return warnings
 
 
-def retired_model_notice(config: dict) -> Optional[str]:
+def retired_model_notice(config: dict, app_mode: bool = False) -> Optional[str]:
     """
-    The retired-model warning to show on a standard run, or None.
+    The retired-model warning to show for this run, or None.
+
+    Call it after --provider and --model are applied, so an override that
+    moves the run off the retired model gives no warning. App mode uses only
+    ``provider`` (it ignores ``provider_priority``), so pass ``app_mode=True``
+    there.
 
     Shown only when Anthropic is a provider hai may use this run (the
     provider, or one in ``provider_priority``): a config written by an older
@@ -373,7 +376,8 @@ def retired_model_notice(config: dict) -> Optional[str]:
     they need not hear about it on every run. If they switch to Anthropic
     later, this shows then, and a request's 404 names the model too.
     """
-    priority = config.get("provider_priority") or [config.get("provider", "ollama")]
+    default = [config.get("provider", "ollama")]
+    priority = default if app_mode else (config.get("provider_priority") or default)
     if "anthropic" not in priority:
         return None
     providers = config.get("providers")

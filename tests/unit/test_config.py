@@ -362,8 +362,9 @@ def test_validate_config_missing_api_key():
 
 
 @pytest.mark.unit
-def test_validate_config_warns_on_retired_anthropic_model():
-    """The fallback validator also names a retired Anthropic model and the fix."""
+def test_validate_config_leaves_retired_model_to_the_run():
+    """The retired-model warning is decided after --provider/--model apply
+    (retired_model_notice), so the loader's validator does not give it."""
     config = {
         "provider": "anthropic",
         "providers": {
@@ -372,9 +373,23 @@ def test_validate_config_warns_on_retired_anthropic_model():
     }
 
     warnings = validate_config(config)
-    retired = [w for w in warnings if "retired" in w]
-    assert len(retired) == 1
-    assert "claude-sonnet-5-5" in retired[0]
+
+    assert not [w for w in warnings if "retired" in w]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("section", [[], "x", 3, None])
+def test_validate_config_tolerates_non_mapping_provider_section(section):
+    """A provider section that is not a mapping warns about the key, never raises."""
+    config = {
+        "provider": "anthropic",
+        "providers": {"anthropic": section, "openai": section},
+    }
+
+    warnings = validate_config(config)
+
+    assert any("Anthropic provider configured but 'api_key' not set" in w for w in warnings)
+    assert any("OpenAI provider configured but 'api_key' not set" in w for w in warnings)
 
 
 @pytest.mark.unit
@@ -853,3 +868,21 @@ def test_retired_model_notice_handles_missing_sections():
     assert retired_model_notice(
         {"provider": "anthropic", "providers": {"anthropic": {"model": "claude-sonnet-5-5"}}}
     ) is None
+
+
+@pytest.mark.unit
+def test_retired_model_notice_in_app_mode_follows_provider_only():
+    """App mode ignores provider_priority, so only ``provider`` decides."""
+    from hai_sh.config import retired_model_notice
+
+    providers = {"anthropic": {"model": "claude-sonnet-4-5"}}
+    in_priority = {
+        "provider": "ollama",
+        "provider_priority": ["ollama", "anthropic"],
+        "providers": providers,
+    }
+    assert retired_model_notice(in_priority) is not None
+    assert retired_model_notice(in_priority, app_mode=True) is None
+    assert "was retired" in retired_model_notice(
+        {"provider": "anthropic", "providers": providers}, app_mode=True
+    )
