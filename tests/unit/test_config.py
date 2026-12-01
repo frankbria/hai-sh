@@ -991,3 +991,41 @@ def test_get_available_provider_names_the_retired_model_when_nothing_else_works(
     }
     with pytest.raises(ConfigError, match="claude-sonnet-4-5.*retired"):
         get_available_provider(config)
+
+
+def test_check_provider_availability_tolerates_a_malformed_anthropic_section():
+    """A non-mapping anthropic section must not crash the retired-model check.
+
+    The chain handled it before the check existed (get_provider's error is
+    caught), so it must still fall through to that handling.
+    """
+    success, provider, error = check_provider_availability("anthropic", [])
+
+    assert success is False
+    assert provider is None
+    assert error
+
+
+def test_get_available_provider_falls_back_past_a_malformed_anthropic_section():
+    config = {
+        "provider_priority": ["anthropic", "ollama"],
+        "providers": {
+            "anthropic": [],
+            "ollama": {"base_url": "http://localhost:11434", "model": "llama3.2"},
+        },
+    }
+    from unittest.mock import MagicMock, patch
+
+    ollama = MagicMock()
+    ollama.check_availability.return_value = (True, None)
+
+    def fake_get_provider(name, provider_config):
+        if name == "ollama":
+            return ollama
+        raise ValueError("bad anthropic section")
+
+    with patch("hai_sh.providers.get_provider", side_effect=fake_get_provider):
+        result = get_available_provider(config)
+
+    assert result.provider is ollama
+    assert result.provider_name == "ollama"

@@ -697,7 +697,13 @@ def check_provider_availability(
         # fallback line cuts the reason at 50 characters.
         from hai_sh.providers.anthropic_models import retirement_date
 
-        model = provider_config.get("model")
+        # A malformed section (a YAML list, say) is left to get_provider
+        # below, whose errors the chain already handles.
+        model = (
+            provider_config.get("model")
+            if isinstance(provider_config, dict)
+            else None
+        )
         if retirement_date(model):
             return False, None, f"model '{model}' is retired"
 
