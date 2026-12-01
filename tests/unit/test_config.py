@@ -865,9 +865,12 @@ def test_retired_model_notice_handles_missing_sections():
     assert retired_model_notice({"provider": "anthropic"}) is None
     assert retired_model_notice({"provider": "anthropic", "providers": []}) is None
     assert retired_model_notice({"provider": "anthropic", "providers": {"anthropic": "x"}}) is None
-    assert retired_model_notice(
-        {"provider": "anthropic", "providers": {"anthropic": {"model": "claude-sonnet-5-5"}}}
-    ) is None
+    assert (
+        retired_model_notice(
+            {"provider": "anthropic", "providers": {"anthropic": {"model": "claude-sonnet-5-5"}}}
+        )
+        is None
+    )
 
 
 @pytest.mark.unit
@@ -946,9 +949,7 @@ def test_get_available_provider_falls_back_past_a_retired_anthropic_model():
     }
     fallbacks = []
     with patch("hai_sh.providers.get_provider", side_effect=fake_get_provider):
-        result = get_available_provider(
-            config, on_fallback=lambda *args: fallbacks.append(args)
-        )
+        result = get_available_provider(config, on_fallback=lambda *args: fallbacks.append(args))
 
     assert result.provider_name == "ollama"
     assert result.provider is ollama
@@ -1093,6 +1094,33 @@ def test_uses_custom_endpoint_treats_an_unreadable_base_url_as_custom(monkeypatc
     from hai_sh.providers.anthropic_models import uses_custom_endpoint
 
     monkeypatch.setenv("ANTHROPIC_BASE_URL", MALFORMED_BASE_URL)
+    assert uses_custom_endpoint() is True
+
+
+@pytest.mark.parametrize(
+    "base_url, custom",
+    [
+        ("https://api.anthropic.com", False),
+        ("https://api.anthropic.com:443/", False),
+        ("https://API.Anthropic.com/v1", False),
+        ("https://api.anthropic.com:8443", True),
+        ("http://api.anthropic.com:8080/", True),
+        ("https://gateway.example.com", True),
+    ],
+)
+def test_uses_custom_endpoint_counts_another_port_as_custom(monkeypatch, base_url, custom):
+    """Anthropic's host on a port other than 443 is something else answering
+    under that name, so the retired-model checks stay off there."""
+    from hai_sh.providers.anthropic_models import uses_custom_endpoint
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", base_url)
+    assert uses_custom_endpoint() is custom
+
+
+def test_uses_custom_endpoint_treats_an_unreadable_port_as_custom(monkeypatch):
+    from hai_sh.providers.anthropic_models import uses_custom_endpoint
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com:notaport")
     assert uses_custom_endpoint() is True
 
 
