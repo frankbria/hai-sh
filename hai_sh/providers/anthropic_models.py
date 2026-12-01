@@ -65,8 +65,10 @@ def uses_custom_endpoint() -> bool:
         return True
     if (host or "").lower() != ANTHROPIC_API_HOST:
         return True
-    # Anthropic serves its API on the default HTTPS port only; any other
-    # port is something else answering under that name.
+    # Anthropic serves its API over HTTPS on the default port only; plain
+    # HTTP, or any other port, is something else answering under that name.
+    if (parsed.scheme or "").lower() != "https":
+        return True
     return port not in (None, 443)
 
 

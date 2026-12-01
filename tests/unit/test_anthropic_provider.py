@@ -891,3 +891,28 @@ def test_generate_behind_gateway_reports_other_400s(
             provider.generate("test")
 
     assert mock_create.call_count == 1
+
+
+@pytest.mark.unit
+def test_generate_behind_gateway_retries_a_thinking_422(
+    mock_anthropic_client, monkeypatch
+):
+    """A gateway whose schema check answers 422 gets the same retry."""
+    from anthropic import UnprocessableEntityError
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com/v1")
+    provider = AnthropicProvider(
+        {"api_key": "sk-ant-test", "model": "claude-sonnet-5-5"}
+    )
+    mock_response = Mock()
+    mock_response.content = [_block("text", "ok")]
+    rejected = UnprocessableEntityError(
+        "thinking.type: value not permitted", response=Mock(), body=None
+    )
+
+    with patch.object(
+        provider.client.messages, 'create', side_effect=[rejected, mock_response]
+    ) as mock_create:
+        assert provider.generate("test") == "ok"
+
+    assert 'extra_body' not in mock_create.call_args_list[1].kwargs

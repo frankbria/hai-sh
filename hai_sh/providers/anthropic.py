@@ -16,6 +16,7 @@ try:
         BadRequestError,
         NotFoundError,
         RateLimitError,
+        UnprocessableEntityError,
     )
     ANTHROPIC_AVAILABLE = True
 except ImportError:
@@ -133,9 +134,9 @@ class AnthropicProvider(BaseLLMProvider):
 
             try:
                 response = self.client.messages.create(**request)
-            except BadRequestError as e:
+            except (BadRequestError, UnprocessableEntityError) as e:
                 # A gateway (ANTHROPIC_BASE_URL) may not know this thinking
-                # value. Ask once more without it, so hai still works there;
+                # value (a 400, or a 422 from its schema check). Ask once more without it, so hai still works there;
                 # Anthropic's own API takes it, so a 400 there is reported.
                 if "extra_body" not in request or not uses_custom_endpoint():
                     raise

@@ -1129,12 +1129,14 @@ def test_uses_custom_endpoint_treats_an_unreadable_base_url_as_custom(monkeypatc
         ("https://API.Anthropic.com/v1", False),
         ("https://api.anthropic.com:8443", True),
         ("http://api.anthropic.com:8080/", True),
+        ("http://api.anthropic.com", True),
+        ("http://api.anthropic.com:443", True),
         ("https://gateway.example.com", True),
     ],
 )
 def test_uses_custom_endpoint_counts_another_port_as_custom(monkeypatch, base_url, custom):
-    """Anthropic's host on a port other than 443 is something else answering
-    under that name, so the retired-model checks stay off there."""
+    """Anthropic's host over plain HTTP, or on a port other than 443, is
+    something else answering under that name, so the retired-model checks stay off there."""
     from hai_sh.providers.anthropic_models import uses_custom_endpoint
 
     monkeypatch.setenv("ANTHROPIC_BASE_URL", base_url)
