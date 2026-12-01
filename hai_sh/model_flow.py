@@ -192,7 +192,7 @@ def missing_model_flow(
                 _offer_default(picked, config_path, oc["base_url"])
                 return _ollama_provider(config, picked)
         # Nothing picked or the download didn't happen: still offer the cloud.
-        cloud = offer_cloud(config)
+        cloud = offer_cloud(config, config_path)
         if cloud:
             return cloud
         return _stop(model, config_path)
@@ -203,7 +203,7 @@ def missing_model_flow(
         if ask(f"{alternative} is installed. Use it for this question?", "yN") == "y":
             _offer_default(alternative, config_path, oc["base_url"])
             return _ollama_provider(config, alternative)
-    cloud = offer_cloud(config)
+    cloud = offer_cloud(config, config_path)
     if cloud:
         return cloud
     return _stop(model, config_path)
@@ -294,17 +294,30 @@ def _offer_default(name: str, config_path: Optional[Path], base_url: str) -> Non
 _CLOUD_NAMES = {"openai": "OpenAI", "anthropic": "Anthropic"}
 
 
-def offer_cloud(config: Dict[str, Any]) -> Optional[ProviderChoice]:
+def offer_cloud(
+    config: Dict[str, Any], config_path: Optional[Path] = None
+) -> Optional[ProviderChoice]:
     """
     Offer each already-configured cloud provider for this one question, with
     a privacy notice, default No. Never remembered.
+
+    An Anthropic section that names a retired model is not offered: every
+    request to it fails. The warning says so and names the fix in
+    ``config_path`` (the file --config loaded; None names the default).
     """
     from hai_sh.providers import get_provider
+    from hai_sh.providers.anthropic_models import retired_model_warning
 
     from hai_sh.prompt import history_allowed_for
 
     for name, section in m.configured_cloud_providers(config):
         label = _CLOUD_NAMES.get(name, name)
+        if name == "anthropic":
+            retired = retired_model_warning(section.get("model"), config_path)
+            if retired:
+                print()
+                print(f"{label} is set up, but not offered: {retired}")
+                continue
         # Shell history goes along only if the user opted in (#107)
         sent = "current directory, file names, git state"
         if (config.get("context") or {}).get("include_history", True) and history_allowed_for(
@@ -348,11 +361,13 @@ def ollama_unavailable_message(lines: List[str]) -> str:
     return " ".join(line.strip() for line in lines)
 
 
-def ollama_unavailable_flow(config: Dict[str, Any], lines: List[str]) -> Optional[ProviderChoice]:
+def ollama_unavailable_flow(
+    config: Dict[str, Any], lines: List[str], config_path: Optional[Path] = None
+) -> Optional[ProviderChoice]:
     """Interactive only: explain, then offer a configured cloud provider."""
     for line in lines:
         print(line)
-    return offer_cloud(config)
+    return offer_cloud(config, config_path)
 
 
 # --------------------------------------------------------------------------

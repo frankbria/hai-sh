@@ -18,6 +18,7 @@ from hai_sh.config import (
     load_config,
     ConfigError as ConfigLoadError,
     get_available_provider,
+    retired_model_notice,
 )
 from hai_sh.context import get_cwd_context, get_git_context, get_env_context, get_file_listing_context
 from hai_sh.prompt import build_system_prompt, budget_warnings, generate_with_retry, collect_context, validate_command
@@ -500,7 +501,7 @@ def run_setup_wizard() -> int:
             config_updates["anthropic_api_key"] = api_key
         model = gum.input_text(
             placeholder="Model name",
-            value="claude-sonnet-4-5",
+            value="claude-sonnet-5-5",
             prompt_str="Model: ",
         )
         if model:
@@ -723,7 +724,7 @@ def _write_setup_config(updates: dict) -> None:
         lines.append(f'    api_key: {_yaml_str(updates["anthropic_api_key"])}')
     else:
         lines.append('    # api_key: "sk-ant-..."')
-    lines.append(f'    model: {_yaml_str(updates.get("anthropic_model", "claude-sonnet-4-5"))}')
+    lines.append(f'    model: {_yaml_str(updates.get("anthropic_model", "claude-sonnet-5-5"))}')
 
     lines.extend([
         "",
@@ -952,6 +953,10 @@ def main():
                 for warning in config_dict.pop("_warnings", []):
                     print(f"Config warning: {warning}", file=sys.stderr)
                 apply_cli_overrides(config_dict, args.provider, args.model, app_mode=True)
+                # After the overrides, so --model/--provider can clear it
+                retired = retired_model_notice(config_dict, app_mode=True, config_path=config_path)
+                if retired:
+                    print(f"Config warning: {retired}", file=sys.stderr)
                 # Repair bad context/memory values as the standard CLI does
                 for warning in check_context_and_memory(config_dict):
                     print(warning, file=sys.stderr)
@@ -979,6 +984,12 @@ def main():
         for warning in check_context_and_memory(config):
             if not args.suggest_only:
                 print(warning, file=sys.stderr)
+
+        # A retired Anthropic model fails every request; say so up front when
+        # Anthropic may be used this run (after the overrides, as app mode does)
+        retired = retired_model_notice(config, config_path=config_path)
+        if retired and not args.suggest_only:
+            print(f"Config warning: {retired}", file=sys.stderr)
 
         # Once: tell v0.1.4 users who still run llama3.2 that the default moved
         model_flow.maybe_show_old_default_notice(config, args.suggest_only, config_path)
@@ -1040,10 +1051,19 @@ def main():
             chain = config.get('provider_priority') or [config.get('provider', 'ollama')]
             lines = model_flow.ollama_unavailable_lines(config) if 'ollama' in chain else None
             if lines is None:
+                if args.suggest_only and retired:
+                    # The bindings may drop stderr; the JSON is all they show.
+                    print(model_flow.suggest_only_json(f"{retired} {e}", config_path))
+                    return 0
                 handle_provider_error(str(e))
                 return 1
             if args.suggest_only:
-                print(model_flow.suggest_only_json(model_flow.ollama_unavailable_message(lines)))
+                # The shell integration shows only this JSON, so a retired
+                # Anthropic model the fallback skipped must be named here too.
+                shown = ([retired] if retired else []) + lines
+                print(model_flow.suggest_only_json(
+                    model_flow.ollama_unavailable_message(shown), config_path
+                ))
                 return 0
             if len(chain) > 1:
                 handle_provider_error(str(e))
@@ -1051,7 +1071,7 @@ def main():
                 for line in lines:
                     print(line, file=sys.stderr)
                 return 1
-            choice = model_flow.ollama_unavailable_flow(config, lines)
+            choice = model_flow.ollama_unavailable_flow(config, lines, config_path)
             if choice is None:
                 return 1
             provider, provider_name = choice

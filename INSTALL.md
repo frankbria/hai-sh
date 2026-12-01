@@ -404,7 +404,7 @@ providers:
   # Anthropic Configuration
   anthropic:
     api_key: "sk-ant-..."       # Your Anthropic API key
-    model: "claude-sonnet-4-5"  # Model to use
+    model: "claude-sonnet-5-5"  # Model to use
 
   # Ollama Configuration (Local)
   ollama:

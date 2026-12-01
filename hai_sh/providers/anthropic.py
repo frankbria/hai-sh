@@ -9,10 +9,26 @@ from typing import Any, Optional
 from hai_sh.providers.base import BaseLLMProvider
 
 try:
-    from anthropic import Anthropic, APIError, AuthenticationError, RateLimitError
+    from anthropic import (
+        Anthropic,
+        APIError,
+        AuthenticationError,
+        BadRequestError,
+        NotFoundError,
+        RateLimitError,
+        UnprocessableEntityError,
+    )
     ANTHROPIC_AVAILABLE = True
 except ImportError:
     ANTHROPIC_AVAILABLE = False
+
+
+from hai_sh.providers.anthropic_models import (  # noqa: E402
+    DEFAULT_ANTHROPIC_MODEL,
+    THINKING_OFF_MODELS,
+    retirement_date,
+    uses_custom_endpoint,
+)
 
 
 class AnthropicProvider(BaseLLMProvider):
@@ -24,7 +40,7 @@ class AnthropicProvider(BaseLLMProvider):
     Example:
         >>> config = {
         ...     "api_key": "sk-ant-...",
-        ...     "model": "claude-sonnet-4-5",
+        ...     "model": "claude-sonnet-5-5",
         ...     "timeout": 30
         ... }
         >>> provider = AnthropicProvider(config)
@@ -39,10 +55,12 @@ class AnthropicProvider(BaseLLMProvider):
         Args:
             config: Configuration dictionary with:
                 - api_key: Anthropic API key (required)
-                - model: Model name (default: "claude-sonnet-4-5")
+                - model: Model name (default: "claude-sonnet-5-5")
                 - timeout: Request timeout in seconds (default: 30)
                 - max_tokens: Maximum tokens in response (default: 1000)
-                - temperature: Sampling temperature 0-1 (default: 0.7)
+                - temperature: Accepted for older configs and ignored.
+                  Current Claude models reject sampling parameters, so
+                  hai no longer sends one.
 
         Raises:
             ValueError: If configuration is invalid
@@ -63,8 +81,9 @@ class AnthropicProvider(BaseLLMProvider):
         )
 
         # Store model configuration
-        self.model = self.config.get("model", "claude-sonnet-4-5")
+        self.model = self.config.get("model", DEFAULT_ANTHROPIC_MODEL)
         self.max_tokens = self.config.get("max_tokens", 1000)
+        # Kept for callers that read it; never sent (see generate).
         self.temperature = self.config.get("temperature", 0.7)
 
     def generate(
@@ -101,32 +120,104 @@ class AnthropicProvider(BaseLLMProvider):
                 # Fall back to default
                 system_message = "You are a helpful terminal assistant."
 
-            # Make API request using Messages API
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=self.max_tokens,
-                temperature=self.temperature,
-                system=system_message,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": prompt
-                    }
-                ]
-            )
+            request: dict[str, Any] = {
+                "model": self.model,
+                "max_tokens": self.max_tokens,
+                "system": system_message,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            # No temperature: current Claude models reject sampling
+            # parameters with a 400.
+            if self.model in THINKING_OFF_MODELS:
+                # Sent as a raw body field: older SDKs don't know this value.
+                request["extra_body"] = {"thinking": {"type": "between_tools"}}
 
-            # Extract and return response
-            # Anthropic API returns a list of content blocks
-            return response.content[0].text.strip()
+            try:
+                response = self.client.messages.create(**request)
+            except (BadRequestError, UnprocessableEntityError):
+                # A gateway (ANTHROPIC_BASE_URL) may not know this thinking
+                # value, and may say so with a 400 or a 422 that names no
+                # field. Ask once more without it, so hai still works there;
+                # a request wrong for another reason fails again and that
+                # error is reported. Anthropic's own API takes the value, so
+                # a 400 there is reported at once.
+                if "extra_body" not in request or not uses_custom_endpoint():
+                    raise
+                del request["extra_body"]
+                response = self.client.messages.create(**request)
+            return self._reply_text(response)
 
         except AuthenticationError as e:
             raise RuntimeError(f"Anthropic authentication failed: {e}")
+        except NotFoundError as e:
+            raise RuntimeError(self._model_not_found_message(e))
         except RateLimitError as e:
             raise RuntimeError(f"Anthropic rate limit exceeded: {e}")
         except APIError as e:
             raise RuntimeError(f"Anthropic API error: {e}")
+        except RuntimeError:
+            raise
         except Exception as e:
             raise RuntimeError(f"Unexpected error calling Anthropic: {e}")
+
+    @staticmethod
+    def _reply_text(response: Any) -> str:
+        """
+        Join the text blocks of a reply.
+
+        A reply can open with a ``thinking`` block, which has no text, so
+        blocks are picked by type rather than by position. A text block that
+        is empty gives back an empty string, so the caller's parse fails and
+        ``generate_with_retry`` asks again, as it did before.
+
+        Raises:
+            RuntimeError: If the reply holds no text block at all (a refusal,
+                or a reply cut off while thinking), naming its stop reason.
+        """
+        texts = [
+            block.text
+            for block in response.content
+            if getattr(block, "type", None) == "text"
+        ]
+        if not texts:
+            stop_reason = getattr(response, "stop_reason", None)
+            raise RuntimeError(
+                f"Anthropic returned no text (stop_reason: {stop_reason})"
+            )
+        return "".join(texts).strip()
+
+    def _model_not_found_message(self, error: Exception) -> str:
+        """Explain a 404, naming the model and how to change it."""
+        if uses_custom_endpoint():
+            # A gateway answers for its own models: it may still serve one
+            # Anthropic retired, and may not serve hai's default either.
+            return (
+                f"Anthropic model '{self.model}' was not served by the "
+                f"endpoint at ANTHROPIC_BASE_URL. Check that the URL and its "
+                f"path are right and that the endpoint serves this model, or "
+                f"set providers.anthropic.model to another model it serves in "
+                f"~/.hai/config.yaml (or the file --config names). ({error})"
+            )
+        if self.model == DEFAULT_ANTHROPIC_MODEL:
+            # Suggesting the model that just failed would send the user in a
+            # circle: the key, or the endpoint, does not reach it.
+            return (
+                f"Anthropic model '{self.model}' was not found. Check that "
+                f"your API key has access to it, and that ANTHROPIC_BASE_URL, "
+                f"if set, points to an endpoint that serves it; or set "
+                f"providers.anthropic.model to another model in "
+                f"~/.hai/config.yaml (or the file --config names). ({error})"
+            )
+        retired_on = retirement_date(self.model)
+        if retired_on:
+            reason = f"was retired by Anthropic on {retired_on}"
+        else:
+            reason = "was not found (it may be retired or misspelled)"
+        return (
+            f"Anthropic model '{self.model}' {reason}. "
+            f"Set providers.anthropic.model to '{DEFAULT_ANTHROPIC_MODEL}' "
+            f"in ~/.hai/config.yaml (or the file --config names). ({error})"
+        )
 
     def validate_config(self, config: dict[str, Any]) -> bool:
         """

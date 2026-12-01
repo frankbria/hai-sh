@@ -125,7 +125,7 @@ TEST_ANTHROPIC=1 ANTHROPIC_API_KEY=sk-ant-... pytest tests/integration/test_inte
 ```
 
 **Default Model Tested:**
-- `claude-sonnet-4-5`
+- `claude-sonnet-5-5`
 
 ### Testing Ollama Provider
 
@@ -189,9 +189,9 @@ pytest tests/integration/test_cross_provider.py
 - Full OpenAI test suite (~30 tests) → ~$0.01
 
 **Anthropic Provider:**
-- `claude-sonnet-4-5`: ~$3.00 per 1M input tokens, ~$15.00 per 1M output tokens
-- Each test ~500 tokens total → ~$0.005 per test
-- Full Anthropic test suite (~25 tests) → ~$0.12
+- `claude-sonnet-5-5`: ~$2.00 per 1M input tokens, ~$10.00 per 1M output tokens
+- Each test ~500 tokens total → ~$0.003 per test
+- Full Anthropic test suite (~25 tests) → ~$0.08
 
 **Ollama Provider:**
 - Free (runs locally)

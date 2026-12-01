@@ -362,6 +362,37 @@ def test_validate_config_missing_api_key():
 
 
 @pytest.mark.unit
+def test_validate_config_leaves_retired_model_to_the_run():
+    """The retired-model warning is decided after --provider/--model apply
+    (retired_model_notice), so the loader's validator does not give it."""
+    config = {
+        "provider": "anthropic",
+        "providers": {
+            "anthropic": {"api_key": "sk-ant-x", "model": "claude-sonnet-4-5"},
+        },
+    }
+
+    warnings = validate_config(config)
+
+    assert not [w for w in warnings if "retired" in w]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("section", [[], "x", 3, None])
+def test_validate_config_tolerates_non_mapping_provider_section(section):
+    """A provider section that is not a mapping warns about the key, never raises."""
+    config = {
+        "provider": "anthropic",
+        "providers": {"anthropic": section, "openai": section},
+    }
+
+    warnings = validate_config(config)
+
+    assert any("Anthropic provider configured but 'api_key' not set" in w for w in warnings)
+    assert any("OpenAI provider configured but 'api_key' not set" in w for w in warnings)
+
+
+@pytest.mark.unit
 def test_get_provider_config_default():
     """Test getting provider config using default provider."""
     config = {
@@ -491,6 +522,30 @@ provider: unknown_provider
     config = load_config(use_pydantic=False)
     assert "_warnings" in config
     assert len(config["_warnings"]) > 0
+
+
+@pytest.mark.unit
+def test_load_config_retired_warning_names_the_loaded_file(tmp_path, monkeypatch):
+    """The retired-model warning points at the file load_config read, not
+    at ~/.hai/config.yaml, when another file was loaded."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    custom = tmp_path / "elsewhere" / "hai.yaml"
+    custom.parent.mkdir()
+    custom.write_text(
+        "provider: anthropic\n"
+        "providers:\n"
+        "  anthropic:\n"
+        "    api_key: sk-ant-test\n"
+        "    model: claude-sonnet-4-5\n"
+    )
+
+    config = load_config(config_path=custom, use_pydantic=True)
+
+    retired = [w for w in config._warnings if "was retired" in w]
+    assert len(retired) == 1
+    assert str(custom) in retired[0]
+    assert "~/.hai/config.yaml" not in retired[0]
 
 
 @pytest.mark.unit
@@ -810,3 +865,322 @@ def test_user_model_override_keeps_default_ollama_settings():
     assert ollama["model"] == "llama3.2"
     assert ollama["format"] == "schema"
     assert ollama["temperature"] == 0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", [["claude-sonnet-4-5"], {"name": "x"}, None, 3])
+def test_validate_config_tolerates_non_string_anthropic_model(model):
+    """A list or mapping model value is not a retired model and must not raise."""
+    config = {
+        "provider": "anthropic",
+        "providers": {"anthropic": {"api_key": "sk-ant-x", "model": model}},
+    }
+
+    warnings = validate_config(config)
+
+    assert not [w for w in warnings if "retired" in w]
+
+
+@pytest.mark.unit
+def test_retired_model_notice_handles_missing_sections():
+    """No providers section, or a malformed one, gives no notice and no error."""
+    from hai_sh.config import retired_model_notice
+
+    assert retired_model_notice({"provider": "anthropic"}) is None
+    assert retired_model_notice({"provider": "anthropic", "providers": []}) is None
+    assert retired_model_notice({"provider": "anthropic", "providers": {"anthropic": "x"}}) is None
+    assert (
+        retired_model_notice(
+            {"provider": "anthropic", "providers": {"anthropic": {"model": "claude-sonnet-5-5"}}}
+        )
+        is None
+    )
+
+
+@pytest.mark.unit
+def test_retired_model_notice_in_app_mode_follows_provider_only():
+    """App mode ignores provider_priority, so only ``provider`` decides."""
+    from hai_sh.config import retired_model_notice
+
+    providers = {"anthropic": {"model": "claude-sonnet-4-5"}}
+    in_priority = {
+        "provider": "ollama",
+        "provider_priority": ["ollama", "anthropic"],
+        "providers": providers,
+    }
+    assert retired_model_notice(in_priority) is not None
+    assert retired_model_notice(in_priority, app_mode=True) is None
+    assert "was retired" in retired_model_notice(
+        {"provider": "anthropic", "providers": providers}, app_mode=True
+    )
+
+
+@pytest.mark.unit
+def test_retired_model_notice_names_the_given_config_file(tmp_path):
+    """The fix names the config file this run loaded, when one is given."""
+    from hai_sh.config import retired_model_notice
+
+    config = {"provider": "anthropic", "providers": {"anthropic": {"model": "claude-sonnet-4-5"}}}
+    custom = tmp_path / "work.yaml"
+
+    assert f"in {custom}" in retired_model_notice(config, config_path=custom)
+    assert "in ~/.hai/config.yaml" in retired_model_notice(config)
+
+
+# --- A retired Anthropic model in the priority chain (PR #139 review) ---
+
+
+@pytest.mark.unit
+def test_check_provider_availability_refuses_a_retired_anthropic_model():
+    """A retired model fails every request, so the provider is not available.
+
+    It is refused before the provider is built: no request is made to learn
+    what the config already says.
+    """
+    from unittest.mock import patch
+
+    with patch("hai_sh.providers.get_provider") as get_provider:
+        success, provider, error = check_provider_availability(
+            "anthropic", {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"}
+        )
+
+    assert success is False
+    assert provider is None
+    assert "claude-sonnet-4-5" in error
+    assert "retired" in error
+    get_provider.assert_not_called()
+
+
+@pytest.mark.unit
+def test_get_available_provider_falls_back_past_a_retired_anthropic_model():
+    """With Anthropic first on a retired model, the next provider answers."""
+    from unittest.mock import MagicMock, patch
+
+    ollama = MagicMock()
+    ollama.check_availability.return_value = (True, None)
+    calls = []
+
+    def fake_get_provider(name, provider_config):
+        calls.append(name)
+        return ollama
+
+    config = {
+        "provider_priority": ["anthropic", "ollama"],
+        "providers": {
+            "anthropic": {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"},
+            "ollama": {"base_url": "http://localhost:11434", "model": "qwen3"},
+        },
+    }
+    fallbacks = []
+    with patch("hai_sh.providers.get_provider", side_effect=fake_get_provider):
+        result = get_available_provider(config, on_fallback=lambda *args: fallbacks.append(args))
+
+    assert result.provider_name == "ollama"
+    assert result.provider is ollama
+    assert calls == ["ollama"]
+    assert [name for name, _ in result.failed_providers] == ["anthropic"]
+    # The fallback line is cut at 50 characters: the model's name must fit
+    failed, error, next_provider = fallbacks[0]
+    assert (failed, next_provider) == ("anthropic", "ollama")
+    assert "claude-sonnet-4-5" in error[:50]
+
+
+@pytest.mark.unit
+def test_get_available_provider_keeps_anthropic_on_a_current_model():
+    """Only a retired model is skipped; a current one is used as before."""
+    from unittest.mock import MagicMock, patch
+
+    anthropic = MagicMock(spec=["is_available"])
+    anthropic.is_available.return_value = True
+    config = {
+        "provider_priority": ["anthropic", "ollama"],
+        "providers": {
+            "anthropic": {"api_key": "sk-ant-test", "model": "claude-sonnet-5-5"},
+        },
+    }
+    with patch("hai_sh.providers.get_provider", return_value=anthropic):
+        result = get_available_provider(config)
+
+    assert result.provider_name == "anthropic"
+    assert result.had_fallback is False
+
+
+@pytest.mark.unit
+def test_get_available_provider_names_the_retired_model_when_nothing_else_works():
+    """With Anthropic alone, the error says why it was refused."""
+    config = {
+        "provider_priority": ["anthropic"],
+        "providers": {
+            "anthropic": {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"},
+        },
+    }
+    with pytest.raises(ConfigError, match="claude-sonnet-4-5.*retired"):
+        get_available_provider(config)
+
+
+def test_check_provider_availability_tolerates_a_malformed_anthropic_section():
+    """A non-mapping anthropic section must not crash the retired-model check.
+
+    The chain handled it before the check existed (get_provider's error is
+    caught), so it must still fall through to that handling.
+    """
+    success, provider, error = check_provider_availability("anthropic", [])
+
+    assert success is False
+    assert provider is None
+    assert error
+
+
+def test_get_available_provider_falls_back_past_a_malformed_anthropic_section():
+    config = {
+        "provider_priority": ["anthropic", "ollama"],
+        "providers": {
+            "anthropic": [],
+            "ollama": {"base_url": "http://localhost:11434", "model": "llama3.2"},
+        },
+    }
+    from unittest.mock import MagicMock, patch
+
+    ollama = MagicMock()
+    ollama.check_availability.return_value = (True, None)
+
+    def fake_get_provider(name, provider_config):
+        if name == "ollama":
+            return ollama
+        raise ValueError("bad anthropic section")
+
+    with patch("hai_sh.providers.get_provider", side_effect=fake_get_provider):
+        result = get_available_provider(config)
+
+    assert result.provider is ollama
+    assert result.provider_name == "ollama"
+
+
+# --- A retired model behind a custom endpoint (PR #139, eighth review) ---
+
+
+@pytest.mark.unit
+def test_check_provider_availability_leaves_a_retired_model_to_a_gateway(monkeypatch):
+    """Behind ANTHROPIC_BASE_URL (a gateway that may still serve the model),
+    the provider is built and asked, not refused on its name."""
+    from unittest.mock import MagicMock, patch
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com")
+    gateway = MagicMock()
+    gateway.check_availability.return_value = (True, None)
+    with patch("hai_sh.providers.get_provider", return_value=gateway) as get_provider:
+        success, provider, error = check_provider_availability(
+            "anthropic", {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"}
+        )
+
+    assert success is True
+    assert provider is gateway
+    get_provider.assert_called_once()
+
+
+@pytest.mark.unit
+def test_anthropics_own_base_url_still_refuses_a_retired_model(monkeypatch):
+    """Setting ANTHROPIC_BASE_URL to Anthropic's own API is not a gateway."""
+    from unittest.mock import patch
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/")
+    with patch("hai_sh.providers.get_provider") as get_provider:
+        success, _provider, error = check_provider_availability(
+            "anthropic", {"api_key": "sk-ant-test", "model": "claude-sonnet-4-5"}
+        )
+
+    assert success is False
+    assert "retired" in error
+    get_provider.assert_not_called()
+
+
+@pytest.mark.unit
+def test_retired_model_notice_is_silent_behind_a_gateway(monkeypatch):
+    """No warning about a retired model the gateway may still serve."""
+    from hai_sh.config import retired_model_notice
+
+    config = {
+        "provider": "anthropic",
+        "providers": {"anthropic": {"model": "claude-sonnet-4-5"}},
+    }
+    assert retired_model_notice(config) is not None
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com")
+    assert retired_model_notice(config) is None
+
+
+# An ANTHROPIC_BASE_URL that urlparse cannot read (an unclosed IPv6
+# bracket) must not stop hai before the fallback runs. It is not
+# Anthropic's own address, so it counts as a custom endpoint.
+MALFORMED_BASE_URL = "http://[::1"
+
+
+def test_uses_custom_endpoint_treats_an_unreadable_base_url_as_custom(monkeypatch):
+    from hai_sh.providers.anthropic_models import uses_custom_endpoint
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", MALFORMED_BASE_URL)
+    assert uses_custom_endpoint() is True
+
+
+@pytest.mark.parametrize(
+    "base_url, custom",
+    [
+        ("https://api.anthropic.com", False),
+        ("https://api.anthropic.com:443/", False),
+        ("https://API.Anthropic.com/v1", False),
+        ("https://api.anthropic.com:8443", True),
+        ("http://api.anthropic.com:8080/", True),
+        ("http://api.anthropic.com", True),
+        ("http://api.anthropic.com:443", True),
+        ("https://gateway.example.com", True),
+    ],
+)
+def test_uses_custom_endpoint_counts_another_port_as_custom(monkeypatch, base_url, custom):
+    """Anthropic's host over plain HTTP, or on a port other than 443, is
+    something else answering under that name, so the retired-model checks stay off there."""
+    from hai_sh.providers.anthropic_models import uses_custom_endpoint
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", base_url)
+    assert uses_custom_endpoint() is custom
+
+
+def test_uses_custom_endpoint_treats_an_unreadable_port_as_custom(monkeypatch):
+    from hai_sh.providers.anthropic_models import uses_custom_endpoint
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com:notaport")
+    assert uses_custom_endpoint() is True
+
+
+def test_retired_model_notice_survives_an_unreadable_base_url(monkeypatch):
+    from hai_sh.config import retired_model_notice
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", MALFORMED_BASE_URL)
+    config = {
+        "provider": "anthropic",
+        "providers": {"anthropic": {"model": "claude-sonnet-4-5"}},
+    }
+    assert retired_model_notice(config) is None
+
+
+def test_get_available_provider_falls_back_with_an_unreadable_base_url(monkeypatch):
+    from unittest.mock import MagicMock, patch
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", MALFORMED_BASE_URL)
+    config = {
+        "provider_priority": ["anthropic", "ollama"],
+        "providers": {
+            "anthropic": {"model": "claude-sonnet-4-5"},
+            "ollama": {"base_url": "http://localhost:11434", "model": "llama3.2"},
+        },
+    }
+    ollama = MagicMock()
+    ollama.check_availability.return_value = (True, None)
+
+    def fake_get_provider(name, provider_config):
+        if name == "ollama":
+            return ollama
+        raise ValueError("Invalid IPv6 URL")
+
+    with patch("hai_sh.providers.get_provider", side_effect=fake_get_provider):
+        result = get_available_provider(config)
+
+    assert result.provider is ollama

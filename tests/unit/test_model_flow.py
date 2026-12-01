@@ -328,7 +328,7 @@ providers:
 
   anthropic:
     # api_key: "sk-ant-..."  # Uncomment and add your API key
-    model: "claude-sonnet-4-5"
+    model: "claude-sonnet-5-5"
 
   ollama:
     base_url: "{url}"

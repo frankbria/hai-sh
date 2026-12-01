@@ -3,6 +3,7 @@ Tests for __main__.py CLI module.
 """
 
 import io
+import json
 import sys
 from unittest.mock import Mock, patch
 
@@ -23,6 +24,7 @@ from hai_sh.__main__ import (
     main,
     print_error,
 )
+from hai_sh.config import ConfigError as ConfigLoadError
 
 
 # ============================================================================
@@ -685,7 +687,7 @@ def test_main_fallback_callback_truncates_long_errors():
         'provider_priority': ['openai', 'anthropic', 'ollama'],
         'providers': {
             'openai': {'api_key': 'test-key', 'model': 'gpt-4o-mini'},
-            'anthropic': {'api_key': 'test-key', 'model': 'claude-sonnet-4-5'},
+            'anthropic': {'api_key': 'test-key', 'model': 'claude-sonnet-5-5'},
             'ollama': {'base_url': 'http://localhost:11434', 'model': 'llama3.2'}
         }
     }
@@ -950,3 +952,261 @@ def test_app_mode_works_with_a_config_that_has_warnings(tmp_path):
     assert code == 0, err.getvalue()
     assert seen["provider"] == "ollama"
     assert "api_key" in err.getvalue()  # the warning is still shown
+
+
+def _run_app_mode(tmp_path, yaml_text, extra_args):
+    """Run app mode on a config file up to the app itself; return (code, stderr)."""
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(yaml_text)
+    argv = ['hai', '--app-mode', '--config', str(cfg), *extra_args, 'hello']
+    with patch('sys.argv', argv):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.run_app_mode', return_value=0):
+                with patch('sys.stderr', new_callable=io.StringIO) as err:
+                    code = main()
+    return code, err.getvalue()
+
+
+_RETIRED_YAML = (
+    "provider: anthropic\n"
+    "providers:\n"
+    "  anthropic:\n"
+    "    api_key: sk-ant-x\n"
+    "    model: claude-sonnet-4-5\n"
+)
+
+
+@pytest.mark.unit
+def test_app_mode_warns_when_anthropic_model_is_retired(tmp_path):
+    """App mode names a retired configured model and the fix, once."""
+    code, err = _run_app_mode(tmp_path, _RETIRED_YAML, [])
+
+    assert code == 0, err
+    assert err.count("was retired") == 1
+    assert "Config warning: Anthropic model 'claude-sonnet-4-5' was retired" in err
+
+
+@pytest.mark.unit
+def test_app_mode_retired_warning_names_the_config_file_in_use(tmp_path):
+    """With --config, the fix points at that file, not ~/.hai/config.yaml."""
+    code, err = _run_app_mode(tmp_path, _RETIRED_YAML, [])
+
+    assert code == 0, err
+    assert f"in {tmp_path / 'config.yaml'}" in err
+    assert "~/.hai/config.yaml" not in err
+
+
+@pytest.mark.unit
+def test_app_mode_no_retired_warning_when_model_is_overridden(tmp_path):
+    """--model replaces the retired model for this run, so there is nothing to warn about."""
+    code, err = _run_app_mode(
+        tmp_path, _RETIRED_YAML, ['--provider', 'anthropic', '--model', 'claude-sonnet-5-5']
+    )
+
+    assert code == 0, err
+    assert "retired" not in err
+
+
+@pytest.mark.unit
+def test_app_mode_no_retired_warning_when_provider_is_overridden(tmp_path):
+    """--provider ollama means Anthropic is not used this run."""
+    code, err = _run_app_mode(tmp_path, _RETIRED_YAML, ['--provider', 'ollama'])
+
+    assert code == 0, err
+    assert "retired" not in err
+
+
+def _run_main_with_config(config, argv):
+    """Run main() with ``config`` up to the model call (which fails), return stderr."""
+    fallback = Mock()
+    fallback.provider = Mock()
+    fallback.provider_name = config.get('provider', 'ollama')
+    fallback.had_fallback = False
+
+    with patch('sys.argv', argv):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.load_config', return_value=config):
+                with patch('hai_sh.__main__.get_available_provider', return_value=fallback):
+                    with patch(
+                        'hai_sh.__main__.generate_with_retry',
+                        side_effect=RuntimeError('stop here'),
+                    ):
+                        with patch('sys.stderr', new_callable=io.StringIO) as mock_stderr:
+                            with patch('sys.stdout', new_callable=io.StringIO):
+                                main()
+    return mock_stderr.getvalue()
+
+
+_RETIRED_ANTHROPIC = {'anthropic': {'api_key': 'sk-ant-x', 'model': 'claude-sonnet-4-5'}}
+
+
+@pytest.mark.unit
+def test_main_warns_when_anthropic_model_is_retired():
+    """A standard run says the configured Anthropic model is retired, and the fix."""
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+
+    output = _run_main_with_config(config, ['hai', 'list', 'files'])
+
+    assert "Config warning: Anthropic model 'claude-sonnet-4-5' was retired" in output
+    assert "'claude-sonnet-5-5'" in output
+
+
+@pytest.mark.unit
+def test_main_warns_when_anthropic_is_only_in_priority():
+    """Anthropic further down provider_priority may still be used, so it warns."""
+    config = {
+        'provider': 'ollama',
+        'provider_priority': ['ollama', 'anthropic'],
+        'providers': dict(_RETIRED_ANTHROPIC),
+    }
+
+    output = _run_main_with_config(config, ['hai', 'list', 'files'])
+
+    assert "was retired" in output
+
+
+@pytest.mark.unit
+def test_main_no_retired_warning_for_ollama_users():
+    """An old template's Anthropic model is no news to someone who never uses Anthropic."""
+    config = {'provider': 'ollama', 'providers': dict(_RETIRED_ANTHROPIC)}
+
+    output = _run_main_with_config(config, ['hai', 'list', 'files'])
+
+    assert "retired" not in output
+
+
+@pytest.mark.unit
+def test_main_no_retired_warning_with_suggest_only():
+    """--suggest-only output is read by the shell integration, so it stays quiet."""
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+
+    output = _run_main_with_config(config, ['hai', '--suggest-only', 'list', 'files'])
+
+    assert "Config warning" not in output
+
+
+@pytest.mark.unit
+def test_suggest_only_names_the_retired_model_when_ollama_is_down_too():
+    """
+    With a retired Anthropic model first and Ollama stopped, the fallback skips
+    Anthropic and finds nothing. The shell integration reads only the JSON on
+    stdout, so the retirement must be in it, not only the Ollama diagnostic.
+    """
+    config = {
+        'provider': 'anthropic',
+        'provider_priority': ['anthropic', 'ollama'],
+        'providers': dict(_RETIRED_ANTHROPIC),
+    }
+    argv = ['hai', '--suggest-only', 'list', 'files']
+
+    with patch('sys.argv', argv):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.load_config', return_value=config):
+                with patch(
+                    'hai_sh.__main__.get_available_provider',
+                    side_effect=ConfigLoadError('No provider is available'),
+                ):
+                    with patch(
+                        'hai_sh.model_flow.ollama_unavailable_lines',
+                        return_value=["Ollama isn't running."],
+                    ):
+                        with patch('sys.stderr', new_callable=io.StringIO):
+                            with patch('sys.stdout', new_callable=io.StringIO) as out:
+                                code = main()
+
+    assert code == 0
+    conversation = json.loads(out.getvalue())['conversation']
+    assert "'claude-sonnet-4-5' was retired" in conversation
+    assert "'claude-sonnet-5-5'" in conversation
+    assert "Ollama isn't running." in conversation
+
+
+@pytest.mark.unit
+def test_suggest_only_names_the_retired_model_without_ollama_in_the_chain():
+    """
+    With only a retired Anthropic model configured, nothing is left after the
+    fallback skips it. The JSON on stdout must still name the retirement,
+    since the shell integration may not show stderr.
+    """
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+    argv = ['hai', '--suggest-only', 'list', 'files']
+
+    with patch('sys.argv', argv):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.load_config', return_value=config):
+                with patch(
+                    'hai_sh.__main__.get_available_provider',
+                    side_effect=ConfigLoadError('No provider is available'),
+                ):
+                    with patch('sys.stderr', new_callable=io.StringIO):
+                        with patch('sys.stdout', new_callable=io.StringIO) as out:
+                            code = main()
+
+    assert code == 0
+    conversation = json.loads(out.getvalue())['conversation']
+    assert "'claude-sonnet-4-5' was retired" in conversation
+    assert "'claude-sonnet-5-5'" in conversation
+    assert "No provider is available" in conversation
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("ollama_down", [False, True])
+def test_suggest_only_retired_model_keeps_an_unsafe_config_path_out(ollama_down):
+    """
+    A --config path the bindings can't carry (a double quote) is shown as
+    YOUR_CONFIG_FILE in the retired-model JSON, not rewritten into another
+    path, with or without the Ollama diagnostic beside it.
+    """
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+    if ollama_down:
+        config['provider_priority'] = ['anthropic', 'ollama']
+    argv = ['hai', '--config', '/tmp/hai"prod.yaml', '--suggest-only', 'list', 'files']
+
+    with patch('sys.argv', argv):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.load_config', return_value=config):
+                with patch(
+                    'hai_sh.__main__.get_available_provider',
+                    side_effect=ConfigLoadError('No provider is available'),
+                ):
+                    with patch(
+                        'hai_sh.model_flow.ollama_unavailable_lines',
+                        return_value=["Ollama isn't running."] if ollama_down else None,
+                    ):
+                        with patch('sys.stderr', new_callable=io.StringIO):
+                            with patch('sys.stdout', new_callable=io.StringIO) as out:
+                                code = main()
+
+    assert code == 0
+    conversation = json.loads(out.getvalue())['conversation']
+    assert "'claude-sonnet-4-5' was retired" in conversation
+    assert "YOUR_CONFIG_FILE" in conversation
+    assert "hai'prod.yaml" not in conversation
+
+
+@pytest.mark.unit
+def test_main_retired_warning_names_the_config_file_in_use():
+    """A standard run with --config names that file in the fix."""
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+
+    output = _run_main_with_config(
+        config, ['hai', '--config', '/work/hai.yaml', 'list', 'files']
+    )
+
+    # Only the warning is checked: the generic provider-error hint printed
+    # when the stubbed model call fails is not part of this change.
+    warning = next(
+        line for line in output.splitlines() if line.startswith("Config warning")
+    )
+    assert "in /work/hai.yaml" in warning
+    assert "~/.hai/config.yaml" not in warning
+
+
+@pytest.mark.unit
+def test_main_retired_warning_defaults_to_the_home_config():
+    """Without --config the fix names ~/.hai/config.yaml."""
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+
+    output = _run_main_with_config(config, ['hai', 'list', 'files'])
+
+    assert "in ~/.hai/config.yaml" in output

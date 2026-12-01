@@ -24,15 +24,16 @@ if TYPE_CHECKING:
     from hai_sh.schema import HaiConfig
 
 
-def validate_config_dict(config_dict: dict):
+def validate_config_dict(config_dict: dict, config_path: object = None):
     """hai_sh.schema.validate_config_dict, imported on first use."""
     from hai_sh.schema import validate_config_dict as validate
 
-    return validate(config_dict)
+    return validate(config_dict, config_path)
 
 
 # The one place the default model is named; hai_sh/data/models.yaml must agree
 # (tests/unit/test_models.py checks it).
+from hai_sh.providers.anthropic_models import DEFAULT_ANTHROPIC_MODEL  # noqa: E402
 from hai_sh.providers.ollama import DEFAULT_OLLAMA_MODEL  # noqa: E402
 
 # Default configuration values
@@ -45,7 +46,7 @@ DEFAULT_CONFIG = {
             "base_url": None,
         },
         "anthropic": {
-            "model": "claude-sonnet-4-5",
+            "model": DEFAULT_ANTHROPIC_MODEL,
         },
         "ollama": {
             "base_url": "http://localhost:11434",
@@ -335,23 +336,60 @@ def validate_config(config: dict) -> list[str]:
                 f"Provider '{provider}' selected but no configuration found in 'providers' section"
             )
 
-    # Check for API keys in OpenAI/Anthropic configs
-    if "providers" in config:
-        if "openai" in config["providers"]:
-            if "api_key" not in config["providers"]["openai"]:
+    # Check for API keys in OpenAI/Anthropic configs. A section that is not a
+    # mapping (e.g. ``anthropic: []``) has no key either, so it warns the same way.
+    # The retired-model warning is not given here: it depends on --provider and
+    # --model, which apply after loading (see retired_model_notice).
+    providers = config.get("providers")
+    if isinstance(providers, dict):
+        if "openai" in providers:
+            section = providers["openai"]
+            if not isinstance(section, dict) or "api_key" not in section:
                 warnings.append(
                     "OpenAI provider configured but 'api_key' not set. "
                     "Set OPENAI_API_KEY environment variable or add to config."
                 )
 
-        if "anthropic" in config["providers"]:
-            if "api_key" not in config["providers"]["anthropic"]:
+        if "anthropic" in providers:
+            section = providers["anthropic"]
+            if not isinstance(section, dict) or "api_key" not in section:
                 warnings.append(
                     "Anthropic provider configured but 'api_key' not set. "
                     "Set ANTHROPIC_API_KEY environment variable or add to config."
                 )
 
     return warnings
+
+
+def retired_model_notice(
+    config: dict, app_mode: bool = False, config_path: Optional[Path] = None
+) -> Optional[str]:
+    """
+    The retired-model warning to show for this run, or None.
+
+    Call it after --provider and --model are applied, so an override that
+    moves the run off the retired model gives no warning. App mode uses only
+    ``provider`` (it ignores ``provider_priority``), so pass ``app_mode=True``
+    there. ``config_path`` is the file this run loaded (--config); the
+    warning names it, or ``~/.hai/config.yaml`` when it is None.
+
+    Shown only when Anthropic is a provider hai may use this run (the
+    provider, or one in ``provider_priority``): a config written by an older
+    hai names an Anthropic model even for users who never use Anthropic, and
+    they need not hear about it on every run. If they switch to Anthropic
+    later, this shows then, and a request's 404 names the model too.
+    """
+    default = [config.get("provider", "ollama")]
+    priority = default if app_mode else (config.get("provider_priority") or default)
+    if "anthropic" not in priority:
+        return None
+    providers = config.get("providers")
+    anthropic = providers.get("anthropic") if isinstance(providers, dict) else None
+    if not isinstance(anthropic, dict):
+        return None
+    from hai_sh.providers.anthropic_models import retired_model_warning
+
+    return retired_model_warning(anthropic.get("model"), config_path)
 
 
 # Older names for memory settings that hai still reads (MemoryManager)
@@ -514,7 +552,7 @@ def load_config(
     # Use Pydantic validation if requested and available
     if use_pydantic and PYDANTIC_AVAILABLE:
         try:
-            validated_config, warnings = validate_config_dict(config)
+            validated_config, warnings = validate_config_dict(config, config_path)
             # Store warnings in the config object
             if warnings:
                 # For Pydantic model, we can't add arbitrary attributes
@@ -652,6 +690,24 @@ def check_provider_availability(
     """
     # Import here to avoid circular imports
     from hai_sh.providers import get_provider
+
+    if provider_name == "anthropic":
+        # A retired model fails every request, so the chain moves on to the
+        # next provider instead of stopping on a 404 later. Kept short: the
+        # fallback line cuts the reason at 50 characters.
+        # A custom endpoint (ANTHROPIC_BASE_URL) may still serve it, so the
+        # check is skipped there and the endpoint's own answer decides.
+        from hai_sh.providers.anthropic_models import retired_on_this_endpoint
+
+        # A malformed section (a YAML list, say) is left to get_provider
+        # below, whose errors the chain already handles.
+        model = (
+            provider_config.get("model")
+            if isinstance(provider_config, dict)
+            else None
+        )
+        if retired_on_this_endpoint(model):
+            return False, None, f"model '{model}' is retired"
 
     try:
         # Attempt to instantiate the provider

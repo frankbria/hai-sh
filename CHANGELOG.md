@@ -9,6 +9,14 @@ Not yet published to PyPI.
 
 ### Upgrade notes (from v0.1.4)
 
+- **Anthropic's default model is now `claude-sonnet-5-5`.** Anthropic retired
+  `claude-sonnet-4-5`, v0.1.4's default, on 2026-11-30, and every request to it
+  fails. hai doesn't edit your config: if `providers.anthropic.model` still
+  names it, hai warns when it loads the config, and a failed request says which
+  model to set. Change it to `claude-sonnet-5-5`. hai no longer sends
+  `temperature` to Anthropic (current models reject it), and on
+  `claude-sonnet-5-5` it turns the model's thinking down to its lowest setting
+  for speed.
 - **Your model setting is kept.** If `providers.ollama.model` is still
   `llama3.2`, the old default, hai shows a one-time note in a terminal:
   llama3.2 scored 77% on hai's eval and refused 5 of 7 dangerous requests,

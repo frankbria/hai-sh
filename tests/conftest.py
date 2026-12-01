@@ -256,7 +256,7 @@ def test_config_anthropic(tmp_path: Path) -> Generator[Path, None, None]:
         "providers": {
             "anthropic": {
                 "api_key": api_key,
-                "model": "claude-sonnet-4-5",
+                "model": "claude-sonnet-5-5",
             }
         },
         "context": {
@@ -424,3 +424,25 @@ def _isolated_home(tmp_path_factory, monkeypatch):
 def _no_inherited_histfile(monkeypatch):
     """A HISTFILE exported by the developer's shell must not leak into tests."""
     monkeypatch.delenv("HISTFILE", raising=False)
+
+
+def keeps_inherited_anthropic_base_url(markers, anthropic_opted_in: bool) -> bool:
+    """Whether a test keeps the developer's ANTHROPIC_BASE_URL.
+
+    An opted-in live run (TEST_ANTHROPIC=1) of an integration test calls the
+    real API with the developer's key. Dropping their gateway there would send
+    that key and the prompt to Anthropic's public API instead, so it stays.
+    """
+    return anthropic_opted_in and "integration" in markers
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_anthropic_base_url(request, monkeypatch):
+    """An ANTHROPIC_BASE_URL from the developer's shell (a gateway) turns off
+    the retired-model checks, so it must not leak into tests. Tests that need
+    one set it themselves. Opted-in live integration tests keep it
+    (``keeps_inherited_anthropic_base_url``)."""
+    markers = {mark.name for mark in request.node.iter_markers()}
+    if keeps_inherited_anthropic_base_url(markers, is_anthropic_available()):
+        return
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
