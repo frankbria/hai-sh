@@ -23,8 +23,8 @@ except ImportError:
 
 from hai_sh.providers.anthropic_models import (  # noqa: E402
     DEFAULT_ANTHROPIC_MODEL,
-    RETIRED_ANTHROPIC_MODELS,
     THINKING_OFF_MODELS,
+    retirement_date,
 )
 
 
@@ -169,7 +169,7 @@ class AnthropicProvider(BaseLLMProvider):
 
     def _model_not_found_message(self, error: Exception) -> str:
         """Explain a 404, naming the model and how to change it."""
-        retired_on = RETIRED_ANTHROPIC_MODELS.get(self.model)
+        retired_on = retirement_date(self.model)
         if retired_on:
             reason = f"was retired by Anthropic on {retired_on}"
         else:

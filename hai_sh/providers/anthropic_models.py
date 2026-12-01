@@ -25,9 +25,21 @@ Ollama (``think: false``); any other model rejects that value, so it is sent
 only to these."""
 
 
-def retired_model_warning(model: Optional[str]) -> Optional[str]:
+def retirement_date(model: object) -> Optional[str]:
+    """The date Anthropic retired ``model``, or None if it is not retired.
+
+    A config value that is not a string (a YAML list or mapping) is not a
+    retired model; it must not raise here, because the config check runs
+    for every user, Ollama users included.
+    """
+    if not isinstance(model, str):
+        return None
+    return RETIRED_ANTHROPIC_MODELS.get(model)
+
+
+def retired_model_warning(model: object) -> Optional[str]:
     """A config warning for a retired model, or None if it is not retired."""
-    retired_on = RETIRED_ANTHROPIC_MODELS.get(model)
+    retired_on = retirement_date(model)
     if not retired_on:
         return None
     return (

@@ -826,3 +826,30 @@ def test_user_model_override_keeps_default_ollama_settings():
     assert ollama["model"] == "llama3.2"
     assert ollama["format"] == "schema"
     assert ollama["temperature"] == 0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", [["claude-sonnet-4-5"], {"name": "x"}, None, 3])
+def test_validate_config_tolerates_non_string_anthropic_model(model):
+    """A list or mapping model value is not a retired model and must not raise."""
+    config = {
+        "provider": "anthropic",
+        "providers": {"anthropic": {"api_key": "sk-ant-x", "model": model}},
+    }
+
+    warnings = validate_config(config)
+
+    assert not [w for w in warnings if "retired" in w]
+
+
+@pytest.mark.unit
+def test_retired_model_notice_handles_missing_sections():
+    """No providers section, or a malformed one, gives no notice and no error."""
+    from hai_sh.config import retired_model_notice
+
+    assert retired_model_notice({"provider": "anthropic"}) is None
+    assert retired_model_notice({"provider": "anthropic", "providers": []}) is None
+    assert retired_model_notice({"provider": "anthropic", "providers": {"anthropic": "x"}}) is None
+    assert retired_model_notice(
+        {"provider": "anthropic", "providers": {"anthropic": {"model": "claude-sonnet-5-5"}}}
+    ) is None

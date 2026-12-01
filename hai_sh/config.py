@@ -363,6 +363,28 @@ def validate_config(config: dict) -> list[str]:
     return warnings
 
 
+def retired_model_notice(config: dict) -> Optional[str]:
+    """
+    The retired-model warning to show on a standard run, or None.
+
+    Shown only when Anthropic is a provider hai may use this run (the
+    provider, or one in ``provider_priority``): a config written by an older
+    hai names an Anthropic model even for users who never use Anthropic, and
+    they need not hear about it on every run. If they switch to Anthropic
+    later, this shows then, and a request's 404 names the model too.
+    """
+    priority = config.get("provider_priority") or [config.get("provider", "ollama")]
+    if "anthropic" not in priority:
+        return None
+    providers = config.get("providers")
+    anthropic = providers.get("anthropic") if isinstance(providers, dict) else None
+    if not isinstance(anthropic, dict):
+        return None
+    from hai_sh.providers.anthropic_models import retired_model_warning
+
+    return retired_model_warning(anthropic.get("model"))
+
+
 # Older names for memory settings that hai still reads (MemoryManager)
 _LEGACY_SETTING_NAMES = {
     "memory": {"session_size", "directory_pattern_limit", "preferences_pattern_limit"},

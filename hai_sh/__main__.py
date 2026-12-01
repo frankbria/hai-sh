@@ -18,6 +18,7 @@ from hai_sh.config import (
     load_config,
     ConfigError as ConfigLoadError,
     get_available_provider,
+    retired_model_notice,
 )
 from hai_sh.context import get_cwd_context, get_git_context, get_env_context, get_file_listing_context
 from hai_sh.prompt import build_system_prompt, budget_warnings, generate_with_retry, collect_context, validate_command
@@ -979,6 +980,13 @@ def main():
         for warning in check_context_and_memory(config):
             if not args.suggest_only:
                 print(warning, file=sys.stderr)
+
+        # A retired Anthropic model fails every request; say so up front when
+        # Anthropic may be used this run (the app mode prints it with the
+        # other config warnings)
+        retired = retired_model_notice(config)
+        if retired and not args.suggest_only:
+            print(f"Config warning: {retired}", file=sys.stderr)
 
         # Once: tell v0.1.4 users who still run llama3.2 that the default moved
         model_flow.maybe_show_old_default_notice(config, args.suggest_only, config_path)

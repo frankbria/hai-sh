@@ -362,7 +362,7 @@ On `claude-sonnet-5-5` hai turns the model's thinking down to its lowest
 setting, for speed. Other models think as their defaults say, which makes
 replies slower.
 
-`claude-sonnet-5-5` was retired by Anthropic on 2026-11-30 and requests to it
+`claude-sonnet-4-5` was retired by Anthropic on 2026-11-30 and requests to it
 fail. If your config still names it, `hai` warns you when it loads the config;
 change it to `claude-sonnet-5-5`.
 

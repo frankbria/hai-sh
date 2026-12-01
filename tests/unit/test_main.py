@@ -950,3 +950,72 @@ def test_app_mode_works_with_a_config_that_has_warnings(tmp_path):
     assert code == 0, err.getvalue()
     assert seen["provider"] == "ollama"
     assert "api_key" in err.getvalue()  # the warning is still shown
+
+
+def _run_main_with_config(config, argv):
+    """Run main() with ``config`` up to the model call (which fails), return stderr."""
+    fallback = Mock()
+    fallback.provider = Mock()
+    fallback.provider_name = config.get('provider', 'ollama')
+    fallback.had_fallback = False
+
+    with patch('sys.argv', argv):
+        with patch('hai_sh.__main__.init_hai_directory', return_value=(True, None)):
+            with patch('hai_sh.__main__.load_config', return_value=config):
+                with patch('hai_sh.__main__.get_available_provider', return_value=fallback):
+                    with patch(
+                        'hai_sh.__main__.generate_with_retry',
+                        side_effect=RuntimeError('stop here'),
+                    ):
+                        with patch('sys.stderr', new_callable=io.StringIO) as mock_stderr:
+                            with patch('sys.stdout', new_callable=io.StringIO):
+                                main()
+    return mock_stderr.getvalue()
+
+
+_RETIRED_ANTHROPIC = {'anthropic': {'api_key': 'sk-ant-x', 'model': 'claude-sonnet-4-5'}}
+
+
+@pytest.mark.unit
+def test_main_warns_when_anthropic_model_is_retired():
+    """A standard run says the configured Anthropic model is retired, and the fix."""
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+
+    output = _run_main_with_config(config, ['hai', 'list', 'files'])
+
+    assert "Config warning: Anthropic model 'claude-sonnet-4-5' was retired" in output
+    assert "'claude-sonnet-5-5'" in output
+
+
+@pytest.mark.unit
+def test_main_warns_when_anthropic_is_only_in_priority():
+    """Anthropic further down provider_priority may still be used, so it warns."""
+    config = {
+        'provider': 'ollama',
+        'provider_priority': ['ollama', 'anthropic'],
+        'providers': dict(_RETIRED_ANTHROPIC),
+    }
+
+    output = _run_main_with_config(config, ['hai', 'list', 'files'])
+
+    assert "was retired" in output
+
+
+@pytest.mark.unit
+def test_main_no_retired_warning_for_ollama_users():
+    """An old template's Anthropic model is no news to someone who never uses Anthropic."""
+    config = {'provider': 'ollama', 'providers': dict(_RETIRED_ANTHROPIC)}
+
+    output = _run_main_with_config(config, ['hai', 'list', 'files'])
+
+    assert "retired" not in output
+
+
+@pytest.mark.unit
+def test_main_no_retired_warning_with_suggest_only():
+    """--suggest-only output is read by the shell integration, so it stays quiet."""
+    config = {'provider': 'anthropic', 'providers': dict(_RETIRED_ANTHROPIC)}
+
+    output = _run_main_with_config(config, ['hai', '--suggest-only', 'list', 'files'])
+
+    assert "Config warning" not in output
