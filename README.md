@@ -170,6 +170,8 @@ uv sync
 pytest
 ```
 
+The development lockfile (`uv.lock`) needs Python 3.9.2 or later; installing hai-sh itself still works on any Python 3.9.
+
 ### Shell Integration Setup
 
 **For Bash:**
@@ -506,6 +508,8 @@ uv venv && source .venv/bin/activate
 uv sync
 pytest
 ```
+
+The development lockfile (`uv.lock`) needs Python 3.9.2 or later; installing hai-sh itself still works on any Python 3.9.
 
 ### Running Tests
 

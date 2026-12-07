@@ -60,6 +60,13 @@ Repository = "https://github.com/frankbria/hai-sh"
 Issues = "https://github.com/frankbria/hai-sh/issues"
 Documentation = "https://github.com/frankbria/hai-sh#readme"
 
+[tool.uv]
+# Lock only for Python 3.9.2 and later. cryptography 48+ (patched) excludes
+# Python 3.9.0 and 3.9.1, so including them kept a vulnerable cryptography
+# 47.0.0 fork in uv.lock for those two point releases alone. This affects only
+# the dev lockfile; the published requires-python is unchanged.
+environments = ["python_full_version >= '3.9.2'"]
+
 [tool.setuptools]
 packages = ["hai_sh", "hai_sh.providers", "hai_sh.integrations", "hai_sh.data"]
 

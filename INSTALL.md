@@ -221,6 +221,8 @@ source .venv/bin/activate  # Linux/macOS
 uv sync
 ```
 
+The development lockfile (`uv.lock`) needs Python 3.9.2 or later; installing hai-sh itself still works on any Python 3.9.
+
 Using standard `venv`:
 
 ```bash
