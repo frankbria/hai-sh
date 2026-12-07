@@ -6,7 +6,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![PyPI version](https://img.shields.io/badge/pypi-v0.1.4-blue.svg)](https://pypi.org/project/hai-sh/)
+[![PyPI version](https://img.shields.io/badge/pypi-v0.1.5-blue.svg)](https://pypi.org/project/hai-sh/)
 [![Tests](https://img.shields.io/badge/tests-1147%20passing-brightgreen.svg)](https://github.com/frankbria/hai-sh)
 [![Coverage](https://img.shields.io/badge/coverage-85%25-brightgreen.svg)](https://github.com/frankbria/hai-sh)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
@@ -85,11 +85,20 @@ Commands with high confidence (≥85%) execute immediately. The explanation is s
 
 ## 🚀 Status
 
-**Current Version:** v0.1.4 (Published on PyPI)
+**Current Version:** v0.1.5 (Published on PyPI)
 
 hai follows an agile development approach with frequent version increments.
 
-### What's New in v0.1.4 (2026-02-16)
+### What's New in v0.1.5 (2026-12-01)
+
+- ✅ **Anthropic default moved to `claude-sonnet-5-5`**: `claude-sonnet-4-5` was retired on 2026-11-30, and hai warns if your config still names it
+- ✅ **`hai-model` command** to list, download and switch tested local models; new configs default to `gemma4:e2b`
+- ✅ **Memory that lasts for the terminal and the project**, signed, redacted and cleaned up
+- ✅ **Safer command validation**: pipes and `&&` checked per command, and commands outside the allow-list always ask first
+
+Upgrading from v0.1.4? Read the upgrade notes in [CHANGELOG.md](CHANGELOG.md).
+
+### v0.1.4 (2026-02-16)
 
 - ✅ **Gum TUI integration** for enhanced terminal UX (113 new tests)
 - ✅ **Three-tier memory system** for enhanced context collection
@@ -688,7 +697,7 @@ This project is licensed under the **GNU Affero General Public License v3.0** - 
 
 ---
 
-**Status**: 🚧 Under Active Development | v0.1.4
+**Status**: 🚧 Under Active Development | v0.1.5
 
 Say "hai" to your new shell assistant! 👋
 

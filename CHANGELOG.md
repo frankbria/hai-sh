@@ -3,9 +3,7 @@
 All notable changes to hai-sh. Versions follow the `version` in
 `pyproject.toml`; the newest is at the top.
 
-## Unreleased
-
-Not yet published to PyPI.
+## v0.1.5 (2026-12-01)
 
 ### Upgrade notes (from v0.1.4)
 
