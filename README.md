@@ -56,10 +56,11 @@ $ du -sh .
 [Explanation: I'll show the total size of the current directory with du.] (92%)
 ```
 
-hai ran that command without asking because three things were true: confidence was
-at or above 85%, `du` only reads, and every file it names exists. Anything else, such
-as `find`, `mkdir` or `rm`, or a pipe with a writer in it, is shown first and waits
-for your yes.
+This isn't a captured run. hai would run a command like that without asking because
+three things hold at the default settings: confidence is at or above 85%, `du` only
+reads, and every file it names exists. `du -sh .` and `ls | wc -l` pass all three.
+`find` (it can run programs or delete), `mkdir`, `rm`, and any chain with such a command
+in it are shown first and wait for your yes.
 
 To use the keyboard shortcut, type your request on the command line and press
 **Ctrl+X Ctrl+H** instead of Enter.
@@ -74,7 +75,8 @@ To use the keyboard shortcut, type your request on the command line and press
 - **Command validation.** An allow-list, injection checks and a dangerous-command
   check. `|` and `&&` pass when every part passes on its own. A command with `;`,
   `||`, a redirect or `$(...)` fails: hai still shows it, with the reason, but always
-  asks first, even with `--yes`.
+  asks first, even with `--yes`. So does a command matching a dangerous pattern
+  (`rm`, `dd if=`, `mkfs`, `chmod 777`, `kill -9`, `shutdown`, …).
 - **Context-aware.** Sends the current directory, a file listing, git state, safe
   environment variables and recent shell history to the model. Variables that look
   like secrets are filtered out, and secrets in command output are redacted.
@@ -97,7 +99,8 @@ To use the keyboard shortcut, type your request on the command line and press
 | OpenAI | `gpt-4o-mini` | `OPENAI_API_KEY` |
 | Anthropic | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
 
-Any other model the provider serves works too: set it in the config or pass `--model`.
+Other compatible models from the same provider can be set in the config or passed
+with `--model`. hai's tested Ollama models are listed by `hai-model list`.
 
 ## Installation
 
@@ -202,7 +205,8 @@ installed you get an Execute / Edit / Cancel menu instead.
 
 ### Question mode
 
-When you ask a question, hai answers and runs nothing:
+When you ask a question, hai answers and runs nothing. Illustrative (the answer
+depends on your model):
 
 ```text
 $ hai "What's the difference between rm -rf and rm -r?"
@@ -217,7 +221,7 @@ Confidence: 95%
 
 | Option | What it does |
 |---|---|
-| `-y`, `--yes` | Run without asking. A command outside the allow-list still asks, with the reason. |
+| `-y`, `--yes` | Skip the confidence and read-only checks and run without asking. hai still asks first for a command outside the allow-list (with the reason) or one matching a dangerous pattern such as `rm`. |
 | `--confirm` | Always ask before running. |
 | `--suggest-only` | Suggest without running (prints JSON; used by the shell binding). |
 | `--model NAME` | Use this model for this question only. |
@@ -263,8 +267,8 @@ execution:                    # not in the generated file; these are the default
   require_confirmation: false # true = always ask
 ```
 
-The generated file also has memory, output and more context settings. `HAI_CONFIG`
-points hai at another config file. Every option is in
+The generated file also has memory, output and more context settings. To use another
+config file, pass `--config FILE`. Every option is in
 [CONFIGURATION.md](./CONFIGURATION.md), including
 [when hai runs a command without asking](./CONFIGURATION.md#when-hai-runs-a-command-without-asking).
 
