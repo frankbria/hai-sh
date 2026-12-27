@@ -2,267 +2,154 @@
 
 [![Follow on X](https://img.shields.io/twitter/follow/FrankBria18044?style=social)](https://x.com/FrankBria18044)
 
-**A friendly shell assistant powered by LLMs**
+> A friendly shell assistant: describe what you want, and hai suggests the bash command, or runs it when that's safe.
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+[![Tests](https://github.com/frankbria/hai-sh/actions/workflows/tests.yml/badge.svg)](https://github.com/frankbria/hai-sh/actions/workflows/tests.yml)
+[![PyPI version](https://img.shields.io/pypi/v/hai-sh.svg)](https://pypi.org/project/hai-sh/)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![PyPI version](https://img.shields.io/badge/pypi-v0.1.5-blue.svg)](https://pypi.org/project/hai-sh/)
-[![Tests](https://img.shields.io/badge/tests-1147%20passing-brightgreen.svg)](https://github.com/frankbria/hai-sh)
-[![Coverage](https://img.shields.io/badge/coverage-85%25-brightgreen.svg)](https://github.com/frankbria/hai-sh)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](./LICENSE)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 
-`hai` (pronounce like "hi") is a thin, context-aware wrapper around bash that brings natural language command generation directly to your terminal. Stop context-switching to look up git commands, bash syntax, or flags—just ask hai.
+`hai` (say "hi") is a thin, context-aware wrapper around bash for people who live in
+the terminal but don't remember every `find` flag or `git` incantation. Ask in plain
+English; hai looks at where you are (directory, git state, recent commands) and
+answers with a command, or with a plain answer if you asked a question. It runs on
+a free local model through [Ollama](https://ollama.com) by default, so nothing leaves
+your machine unless you choose a cloud provider.
 
-## 🎯 Quick Start
+hai is early software (v0.1.5, "Pre-Alpha" on PyPI) and changes often.
+
+```text
+$ hai-model list
+Recommended (licence policy: any; measured on i7-7700HQ, 8 threads, 31 GiB RAM, CPU-only, Ollama 0.40.18):
+  model             role      download  accuracy  median  licence
+* gemma4:e2b        default   4.6 GB    88%       4.6 s   Apache 2.0
+  qwen2.5-coder:3b  lighter   1.9 GB    91%       4.8 s   Qwen Research, non-commercial use only
+  phi4-mini         lighter   2.5 GB    83%       7.2 s   MIT
+  gemma4:e4b        stronger  6.6 GB    91%       7.5 s   Apache 2.0
+```
+
+<sub>A real run of hai-sh 0.1.5 from PyPI. The accuracy figures are hai's own eval
+(93 cases), stored in <code>hai_sh/data/models.yaml</code>.</sub>
+
+## Quick start
 
 ```bash
 # Install (pipx recommended)
 pipx install hai-sh
-hai-install-shell
+hai-install-shell        # copies the Ctrl+X Ctrl+H binding to ~/.hai/
 
 # Check Ollama and the model (hai offers the download on first use)
 hai-model status
 
-# Use directly
-hai "show me files modified in the last 24 hours"
-
-# Or with keyboard shortcut - type your query then press Ctrl+X Ctrl+H
-# (instead of Enter); an @hai prefix is optional and also needs the shortcut
-find large files in home directory
-# Press Ctrl+X Ctrl+H
+# Ask
+hai "how big is this folder"
 ```
 
-**Example output (auto-execute with high confidence):**
+What a run looks like. This example is illustrative: the command, output and
+confidence depend on your model and your folder.
+
+```text
+$ du -sh .
+128M	.
+
+[Explanation: I'll show the total size of the current directory with du.] (92%)
 ```
-$ find . -type f -mtime -1
-./README.md
-./src/app.py
-./tests/test_app.py
 
-[Explanation: I'll search for files modified in the last 24 hours using find.] (90%)
-```
+hai ran that command without asking because three things were true: confidence was
+at or above 85%, `du` only reads, and every file it names exists. Anything else, such
+as `find`, `mkdir` or `rm`, or a pipe with a writer in it, is shown first and waits
+for your yes.
 
-Commands with high confidence (≥85%) execute immediately. The explanation is shown collapsed after execution.
+To use the keyboard shortcut, type your request on the command line and press
+**Ctrl+X Ctrl+H** instead of Enter.
 
-## ✨ Features
+## Features
 
-### Core Capabilities
+- **Plain-English commands.** Describe the task, get a bash command.
+- **Question mode.** Ask "how does `git rebase` work?" and get an answer, with nothing run.
+- **Safe auto-run.** A command runs without asking only if confidence clears the
+  threshold (85% by default), every command in it only reads (`ls`, `cat`, `grep`,
+  `du`, read-only `git`, …) and every file it names exists. Everything else asks first.
+- **Command validation.** An allow-list, injection checks and a dangerous-command
+  check. `|` and `&&` pass when every part passes on its own. A command with `;`,
+  `||`, a redirect or `$(...)` fails: hai still shows it, with the reason, but always
+  asks first, even with `--yes`.
+- **Context-aware.** Sends the current directory, a file listing, git state, safe
+  environment variables and recent shell history to the model. Variables that look
+  like secrets are filtered out, and secrets in command output are redacted.
+- **Memory.** Remembers this terminal's recent requests and the commands you use in
+  each project.
+- **Local first.** Ollama by default (`gemma4:e2b`). OpenAI and Anthropic are optional.
+  With a cloud provider, shell history isn't sent unless you opt in.
+- **Model manager.** `hai-model` lists tested models, downloads them (it shows size,
+  free disk and licence and asks first) and switches the default.
+- **Shell integration** for bash and zsh, with a configurable key binding.
+- **Extras:** a TUI (`hai --app-mode`), a setup wizard (`hai --setup`), and a searchable
+  history of past commands (`hai --history`). Install
+  [gum](https://github.com/charmbracelet/gum) for nicer prompts; hai works without it.
 
-- **🎯 Natural Language Interface**: Just describe what you want in plain English
-- **💬 Dual Mode Operation**:
-  - **Command Mode**: Generate and execute bash commands
-  - **Question Mode**: Get answers to your terminal/bash questions without executing anything
-- **⚡ Smart Auto-Execute**: High-confidence commands (≥85%) run immediately without confirmation
-- **🔄 Dual-Layer Output**: See both the AI's reasoning and the actual command
-- **🌍 Context-Aware**: Automatically includes current directory, git state, and environment
-- **🔒 Privacy-First**: Supports local Ollama models—no API costs, data stays private
-- **⌨️ Multiple Invocation Methods**:
-  - Direct command: `hai "query"`
-  - Keyboard shortcut: type a query, press `Ctrl+X Ctrl+H` (customizable); an
-    optional `@hai` prefix works only with the shortcut
-- **🎨 Smart Output Formatting**: ANSI colors with auto-detection for pipes and terminals
+### Providers
 
-### LLM Provider Support
+| Provider | Default model | Needs |
+|---|---|---|
+| Ollama (default) | `gemma4:e2b` | Ollama running locally |
+| OpenAI | `gpt-4o-mini` | `OPENAI_API_KEY` |
+| Anthropic | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
 
-- **OpenAI**: GPT-4, GPT-4o, GPT-4o-mini, GPT-3.5-turbo
-- **Anthropic**: Claude Opus 4.5, Claude Sonnet 4.5
-- **Ollama**: Local models (default `gemma4:e2b`, or any other Ollama model) - **recommended for daily use**
-- **Local Models**: Custom GGUF model support
+Any other model the provider serves works too: set it in the config or pass `--model`.
 
-### Shell Integration
+## Installation
 
-- **Bash**: Keyboard shortcut (Ctrl+X Ctrl+H), with an optional @hai prefix
-- **Zsh**: Full feature parity with bash
-- **Auto-completion**: Future roadmap item
+### Requirements
 
-### Advanced Features
+- Python 3.9 or later
+- Linux or macOS, with bash 4.0+ or zsh 5.0+
+- An LLM: [Ollama](https://ollama.com) (local, free), or an OpenAI or Anthropic API key
 
-- **Confidence Scoring**: Visual indicators show AI confidence (0-100%)
-- **Multi-step Commands**: Handles complex workflows with `&&` chaining
-- **Environment Preservation**: Safe environment variable handling
-- **Git Integration**: Context-aware git operations
-- **Comprehensive Testing**: 1147 tests, 85% coverage
-
-## 🚀 Status
-
-**Current Version:** v0.1.5 (Published on PyPI)
-
-hai follows an agile development approach with frequent version increments.
-
-### What's New in v0.1.5 (2026-12-01)
-
-- ✅ **Anthropic default moved to `claude-sonnet-5-5`**: `claude-sonnet-4-5` was retired on 2026-11-30, and hai warns if your config still names it
-- ✅ **`hai-model` command** to list, download and switch tested local models; new configs default to `gemma4:e2b`
-- ✅ **Memory that lasts for the terminal and the project**, signed, redacted and cleaned up
-- ✅ **Safer command validation**: pipes and `&&` checked per command, and commands outside the allow-list always ask first
-
-Upgrading from v0.1.4? Read the upgrade notes in [CHANGELOG.md](CHANGELOG.md).
-
-### v0.1.4 (2026-02-16)
-
-- ✅ **Gum TUI integration** for enhanced terminal UX (113 new tests)
-- ✅ **Three-tier memory system** for enhanced context collection
-- ✅ **OpenCode review workflow** integration
-- ✅ **OpenAI compatibility fix** for None/empty API responses
-- ✅ **httpx pinned** to <0.28 for provider stability
-- ✅ 1147 tests passing (85% coverage)
-
-### Previous Releases
-
-**v0.1.3:**
-- Shell alias interference fix
-- Type hints and debug logging improvements
-- Auto-execute and parallel context optimization
-
-**v0.1.0 (Initial PyPI Release):**
-- Published to PyPI - install with `pipx install hai-sh`
-- Shell integration with Ctrl+X Ctrl+H keyboard shortcut
-- Three LLM providers: OpenAI, Anthropic, Ollama
-- Dual-layer output formatter with ANSI color support
-- Complete documentation suite (INSTALL, CONFIGURATION, USAGE)
-
-### Roadmap
-
-- **v0.1** ✅ - Proof of Concept: Basic invocation, LLM providers, dual-layer output
-- **v0.2** 🚧 - Enhanced Context: History, session context, hybrid memory model
-- **v0.3** ✅ - Smart Execution: Confidence scoring, auto-execute vs. confirm
-- **v0.4** 📋 - Permissions Framework: Granular control over command execution
-- **v0.5** 📋 - Error Handling: Automatic retry with model upgrade for debugging
-- **v1.0** 📋 - Production Ready: Polished, tested, documented, secure
-
-See [ROADMAP.md](./ROADMAP.md) for complete development plan.
-
-## 📦 Installation
-
-### Prerequisites
-
-- **Python**: 3.9 or higher
-- **Shell**: Bash 4.0+ or Zsh 5.0+
-- **LLM Provider**: OpenAI API key, Anthropic API key, or Ollama (local)
-
-### Quick Install
+### Install
 
 ```bash
-# Install via pipx (recommended)
-pipx install hai-sh
-hai-install-shell  # Install shell integration
-
-# Or via pip
-pip install hai-sh
-
-# Verify installation
+pipx install hai-sh      # or: pip install hai-sh
+hai-install-shell        # install the shell integration files to ~/.hai/
 hai --version
 ```
 
-### Development Install
+Then add the line `hai-install-shell` prints to your shell's startup file:
 
 ```bash
-# Clone repository
-git clone https://github.com/frankbria/hai-sh.git
-cd hai-sh
-
-# Using uv (recommended)
-uv venv
-source .venv/bin/activate
-uv sync
-
-# Run tests
-pytest
-```
-
-The development lockfile (`uv.lock`) needs Python 3.9.2 or later; installing hai-sh itself still works on any Python 3.9.
-
-### Shell Integration Setup
-
-**For Bash:**
-```bash
-# Add to ~/.bashrc
+# ~/.bashrc
 source ~/.hai/bash_integration.sh
-```
 
-**For Zsh:**
-```bash
-# Add to ~/.zshrc
+# ~/.zshrc
 source ~/.hai/zsh_integration.sh
 ```
 
-**Reload your shell:**
-```bash
-source ~/.bashrc  # or ~/.zshrc
-```
+Open a new shell (or `source ~/.bashrc`). Run `_hai_test_integration` to check the
+binding. To use a different key, set `HAI_KEY_BINDING` before the `source` line (see
+[INSTALL.md](./INSTALL.md)).
 
-**📖 Full installation guide:** [INSTALL.md](./INSTALL.md)
+After upgrading hai, run `hai-install-shell` again: pip doesn't update the copies in `~/.hai/`.
 
-## 🔧 Configuration
+### Set up Ollama
 
-### Quick Setup
-
-On first run, hai creates `~/.hai/config.yaml`:
-
-```yaml
-# Default: Use free local Ollama
-provider: "ollama"
-
-providers:
-  # OpenAI (requires API key)
-  openai:
-    # Set OPENAI_API_KEY environment variable
-    model: "gpt-4o-mini"
-
-  # Anthropic (requires API key)
-  anthropic:
-    # Set ANTHROPIC_API_KEY environment variable
-    model: "claude-sonnet-5-5"
-
-  # Ollama (free, local)
-  ollama:
-    base_url: "http://localhost:11434"
-    model: "gemma4:e2b"
-
-context:
-  include_history: true
-  include_git_state: true
-  include_env_vars: true
-
-output:
-  show_conversation: true
-  use_colors: true
-
-execution:
-  auto_execute: true           # Auto-run high-confidence commands
-  auto_execute_threshold: 85   # Minimum confidence for auto-execute (0-100)
-  show_explanation: collapsed  # collapsed, expanded, or hidden
-  require_confirmation: false  # Always require confirmation if true
-```
-
-### Setting Up Ollama (Recommended)
-
-**Why Ollama?**
-- ✅ Free (no API costs)
-- ✅ Private (data stays local)
-- ✅ Fast (no network latency)
-- ✅ Offline capable
-
-**Install Ollama:**
 ```bash
 # Linux
 curl -fsSL https://ollama.com/install.sh | sh
-
 # macOS
 brew install ollama
 
-# Start server
 ollama serve
 
 # Download hai's default model (4.6 GB; shows size, free disk and licence first)
 hai-model pull gemma4:e2b
 ```
 
-If the model isn't installed, `hai` offers to download it the first time you
-ask something (Enter means No). It never downloads without a yes, never prompts
-from the Ctrl+X Ctrl+H binding or a pipe, and never installs Ollama for you.
+If the model isn't installed, `hai` offers to download it the first time you ask
+something (Enter means No). It never downloads without a yes, never prompts from the
+Ctrl+X Ctrl+H binding or a pipe, and never installs Ollama for you.
 
-### Managing Models
+### Manage models
 
 ```bash
 hai-model status          # Is Ollama running? Is the configured model installed?
@@ -272,437 +159,213 @@ hai-model use phi4-mini   # Make it the default (edits ~/.hai/config.yaml, keeps
 hai --model phi4-mini "list files"   # Use a model for one question only
 ```
 
-`hai-model list` shows the models hai has been tested with:
+The default model is always licensed for commercial use. If you use hai at work, set
+`models: {licence_policy: commercial}` and hai stops suggesting `qwen2.5-coder:3b`.
+See [CONFIGURATION.md](./CONFIGURATION.md#models).
 
-| model | role | download | task accuracy | median latency | licence |
-|---|---|---|---|---|---|
-| `gemma4:e2b` | default | 4.6 GB | 88% | 4.6 s | Apache 2.0 |
-| `qwen2.5-coder:3b` | lighter | 1.9 GB | 91% | 4.8 s | Qwen Research (non-commercial) |
-| `phi4-mini` | lighter | 2.5 GB | 83% | 7.2 s | MIT |
-| `gemma4:e4b` | stronger | 6.6 GB | 91% | 7.5 s | Apache 2.0 |
+### Full guide
 
-The default is always licensed for commercial use. If you use hai at work, set
-`models: {licence_policy: commercial}` and hai stops suggesting
-`qwen2.5-coder:3b`. See [CONFIGURATION.md](./CONFIGURATION.md#models).
+[INSTALL.md](./INSTALL.md) covers every option and has a troubleshooting section.
 
-### Setting Up OpenAI
+## Usage
 
-```bash
-# Add to ~/.bashrc or ~/.zshrc
-export OPENAI_API_KEY="sk-..."
-
-# Update config
-provider: "openai"
-```
-
-### Execution Behavior
-
-Control how hai executes commands:
-
-```yaml
-execution:
-  # Enable/disable auto-execution (default: true)
-  auto_execute: true
-
-  # Minimum confidence to auto-execute (default: 85)
-  auto_execute_threshold: 85
-
-  # How to show explanation: collapsed, expanded, hidden (default: collapsed)
-  show_explanation: collapsed
-
-  # Always require confirmation, overrides auto_execute (default: false)
-  require_confirmation: false
-```
-
-Confidence alone doesn't auto-run a command. hai also needs every command in
-it to be a pure reader (`ls`, `cat`, `wc`, `grep`, read-only `git`, …) and
-every file it names to exist; otherwise it asks first. See
-[CONFIGURATION.md](CONFIGURATION.md#when-hai-runs-a-command-without-asking).
-
-**Example configurations:**
-
-```yaml
-# Conservative: Always ask before executing
-execution:
-  require_confirmation: true
-```
-
-```yaml
-# Fast: Lower threshold, hide explanations
-execution:
-  auto_execute_threshold: 70
-  show_explanation: hidden
-```
-
-```yaml
-# Learning: Always show full explanations
-execution:
-  show_explanation: expanded
-```
-
-**📖 Full configuration guide:** [CONFIGURATION.md](./CONFIGURATION.md)
-
-## 📖 Usage
-
-### Invocation Methods
-
-**1. Direct Command (Best for learning)**
-```bash
-hai "find large files"
-hai "show git status"
-hai "what's taking up disk space?"
-```
-
-**2. Keyboard Shortcut (Best for daily use)**
-```bash
-# 1. Type your query
-show me uncommitted git changes
-
-# 2. Press Ctrl+X Ctrl+H (instead of Enter)
-# 3. hai processes and suggests command
-```
-
-You can start the line with `@hai` (`@hai list Python files modified
-today`), but it's only an optional prefix for the shortcut: hai strips it
-and does the same as without it. `@hai …` followed by Enter goes to the
-shell as an ordinary command and fails (`@hai: command not found`).
-
-### CLI Flags
-
-```bash
-# Force auto-execute (skip confirmation). A command outside hai's
-# allow-list (mkdir, mv, rm, ...) still asks, with the reason shown.
-hai -y "list all files"
-hai --yes "show disk usage"
-
-# Force confirmation (even for high-confidence)
-hai --confirm "delete temp files"
-
-# Just show suggestion without executing
-hai --suggest-only "find large files"
-
-# Use a different Ollama model for this question only
-hai --model phi4-mini "find large files"
-
-# Disable colors
-hai --no-color "show status"
-
-# Debug mode
-hai --debug "complex query"
-```
-
-### Example Queries
-
-**File Operations:**
 ```bash
 hai "find files larger than 100MB"
-hai "show files modified in the last 24 hours"
-hai "find all TypeScript files that import React"
-```
-
-**Git Workflows:**
-```bash
-hai "show uncommitted changes"
-hai "create branch feature/auth and switch to it"
 hai "show me what changed in the last commit"
+hai "what's the difference between ls -la and ls -lah?"   # question mode
 ```
 
-**System Information:**
-```bash
-hai "what's using the most disk space?"
-hai "show CPU and memory usage"
-hai "find processes using port 8080"
-```
+Or type the request at your prompt and press **Ctrl+X Ctrl+H**. You can start the
+line with `@hai`, but it's only an optional prefix for the shortcut: `@hai …` followed
+by Enter goes to the shell as an ordinary command and fails.
 
-**Development Tasks:**
-```bash
-hai "install Python dependencies from requirements.txt"
-hai "run pytest with coverage"
-hai "build Docker image and tag as latest"
-```
+### When hai asks first
 
-**Asking Questions (No Command Execution):**
-```bash
-hai "What's the difference between ls -la and ls -lah?"
-hai "How does git rebase work?"
-hai "When should I use grep vs awk vs sed?"
-hai "Explain what the -R flag does in chmod"
-hai "Why would I use git merge instead of git rebase?"
-```
+Below the threshold, with `--confirm`, or for any command that isn't a pure reader,
+hai shows the explanation and the command and waits. Illustrative:
 
-**📖 20+ examples and tutorials:** [USAGE.md](./USAGE.md)
+```text
+$ hai --confirm "find files over 100MB in my home folder"
 
-## 🎯 Understanding Execution Modes
+I'll search your home directory for files larger than 100 MB.
 
-hai operates in two modes automatically based on confidence:
+Command: find ~ -type f -size +100M
+Confidence: 82%
 
-### Auto-Execute Mode (High Confidence ≥85%)
-
-When hai is confident, commands run immediately:
-
-```bash
-$ hai "how many files in this directory"
-```
-```
-$ ls | wc -l
-42
-
-[Explanation: I'll count the files in the current directory using ls and wc.] (92%)
-```
-
-The command executes first, then the explanation appears collapsed below.
-
-### Confirmation Mode (Lower Confidence <85%)
-
-When confidence is lower, or with `--confirm` flag, hai asks before executing:
-
-```bash
-$ hai --confirm "find large files"
-```
-```
-I'll search for large files in your home directory and sort them by size.
-
-Command: find ~ -type f -size +100M -exec du -h {} + | sort -rh | head -20
-Confidence: 78%
+find ~ -type f -size +100M
 
 Execute this command? [y/N/e(dit)]:
 ```
 
-### Question Mode (Informational Questions)
+`e` lets you edit the command before it runs. With [gum](https://github.com/charmbracelet/gum)
+installed you get an Execute / Edit / Cancel menu instead.
 
-When you ask a question, hai provides a direct answer without generating a command:
+### Question mode
 
-```bash
+When you ask a question, hai answers and runs nothing:
+
+```text
 $ hai "What's the difference between rm -rf and rm -r?"
+
+Both remove directories recursively. -f (force) also suppresses prompts,
+including for write-protected files, so rm -rf deletes without asking.
+
+Confidence: 95%
 ```
 
+### Command-line options
+
+| Option | What it does |
+|---|---|
+| `-y`, `--yes` | Run without asking. A command outside the allow-list still asks, with the reason. |
+| `--confirm` | Always ask before running. |
+| `--suggest-only` | Suggest without running (prints JSON; used by the shell binding). |
+| `--model NAME` | Use this model for this question only. |
+| `--provider NAME` | Use `openai`, `anthropic` or `ollama` for this question only. |
+| `--config FILE` | Use another config file (default `~/.hai/config.yaml`). |
+| `--setup` | Interactive setup wizard for provider and API keys. |
+| `--history` | Search and re-run commands from hai's history. |
+| `--app-mode` | Launch the interactive TUI. |
+| `--no-color` | Plain output. `NO_COLOR` and `FORCE_COLOR` are honored too. |
+| `--debug` | Debug output. |
+
+More examples and workflows: [USAGE.md](./USAGE.md).
+
+## Configuration
+
+On first run, hai creates `~/.hai/config.yaml`. The main settings:
+
+```yaml
+provider: "ollama"            # ollama, openai or anthropic
+
+providers:
+  openai:
+    model: "gpt-4o-mini"      # key from OPENAI_API_KEY
+  anthropic:
+    model: "claude-sonnet-5-5"  # key from ANTHROPIC_API_KEY
+  ollama:
+    base_url: "http://localhost:11434"
+    model: "gemma4:e2b"
+
+models:
+  licence_policy: "any"       # or "commercial"
+
+context:
+  include_history: true
+  include_history_for_cloud: false  # send shell history to OpenAI/Anthropic too
+  include_git_state: true
+  include_env_vars: true
+
+execution:                    # not in the generated file; these are the defaults
+  auto_execute: true          # run qualifying commands without asking
+  auto_execute_threshold: 85  # minimum confidence (0-100)
+  show_explanation: collapsed # collapsed, expanded or hidden
+  require_confirmation: false # true = always ask
 ```
-Both commands remove directories recursively (-r flag), but there's an
-important difference in the -f flag:
 
-- rm -r: Recursive removal, prompts for confirmation on write-protected files
-- rm -rf: Recursive removal with -f (force), suppresses all prompts
+The generated file also has memory, output and more context settings. `HAI_CONFIG`
+points hai at another config file. Every option is in
+[CONFIGURATION.md](./CONFIGURATION.md), including
+[when hai runs a command without asking](./CONFIGURATION.md#when-hai-runs-a-command-without-asking).
 
-⚠️ Use rm -rf with extreme caution! It will delete everything without asking.
+### Privacy
 
-Confidence: 98% [█████████·]
+For maximum privacy, stay on Ollama and turn off what you don't want sent:
+
+```yaml
+provider: "ollama"
+context:
+  include_history: false
+  include_env_vars: false
 ```
 
-**Benefits:**
-- **Speed**: High-confidence commands run immediately without interruption
-- **Safety**: Lower-confidence commands require confirmation
-- **Learning**: Collapsed explanations available when you need them
-- **Control**: Use `-y` to always auto-execute, `--confirm` to always ask
-- **Knowledge**: Get answers without execution (question mode)
+Keep API keys in environment variables rather than the config file. If you do put
+them in the file, keep it at `chmod 600` and out of git.
 
-## 🤝 Contributing
+## Troubleshooting
 
-Contributions welcome! This project is in active development.
+**`hai: command not found`.** pipx installs to `~/.local/bin`; add it to your PATH:
+`export PATH="$HOME/.local/bin:$PATH"`.
 
-### Development Setup
+**The shortcut does nothing.** Run `_hai_test_integration`, check the `source` line is
+in your shell's startup file, and open a new shell. After an upgrade, run
+`hai-install-shell` again.
+
+**`Ollama: not reachable at http://localhost:11434`.** Start it with `ollama serve`,
+then `hai-model status`.
+
+**Anthropic requests fail after an upgrade.** `claude-sonnet-4-5` was retired on
+2026-11-30. Set `providers.anthropic.model` to `claude-sonnet-5-5`.
+
+More: [INSTALL.md](./INSTALL.md#troubleshooting).
+
+## Roadmap
+
+From [ROADMAP.md](./ROADMAP.md):
+
+- **v0.1 Proof of concept:** done.
+- **v0.2 Enhanced context and memory:** in progress.
+- **Local model track** (tested models, `hai-model`): in progress.
+- **Planned:** v0.3 smarter execution (basic confidence-based auto-run already ships),
+  v0.4 a permissions framework, v0.5 error handling with retry, then v1.0.
+
+Release notes are in [CHANGELOG.md](./CHANGELOG.md).
+
+## Contributing
+
+Contributions are welcome. To set up:
 
 ```bash
 git clone https://github.com/frankbria/hai-sh.git
 cd hai-sh
 uv venv && source .venv/bin/activate
-uv sync
-pytest
+uv sync --extra dev
 ```
 
-The development lockfile (`uv.lock`) needs Python 3.9.2 or later; installing hai-sh itself still works on any Python 3.9.
+The development lockfile (`uv.lock`) needs Python 3.9.2 or later; installing hai-sh
+itself still works on any Python 3.9.
 
-### Running Tests
+### Tests
 
-```bash
-# Run all tests (unit + Ollama integration if available)
-pytest
-
-# Run with coverage
-pytest --cov=hai_sh --cov-report=html
-
-# Run only unit tests (fast, no external dependencies)
-pytest -m unit
-
-# Run only integration tests
-pytest -m integration
-```
-
-#### Provider-Specific Testing
+No test needs an API key or a running Ollama: those tests skip.
 
 ```bash
-# Test OpenAI provider (requires API key)
+pytest                       # everything (with coverage)
+pytest tests/unit            # unit tests only
+pytest tests/integration     # integration tests only
+
+# Live provider tests (opt-in; they call the real APIs)
 TEST_OPENAI=1 OPENAI_API_KEY=sk-... pytest -m "integration and openai"
-
-# Test Anthropic provider (requires API key)
 TEST_ANTHROPIC=1 ANTHROPIC_API_KEY=sk-ant-... pytest -m "integration and anthropic"
-
-# Test Ollama provider (requires Ollama running locally)
-pytest -m "integration and ollama"
-
-# Test all providers simultaneously
-TEST_OPENAI=1 TEST_ANTHROPIC=1 pytest -m integration
+pytest -m "integration and ollama"   # needs Ollama running
 ```
 
-**📖 For detailed testing instructions, see [tests/TESTING.md](tests/TESTING.md)**
+CI runs the suite on Linux and macOS with Python 3.9 and 3.13, plus a job with the
+newest dependency versions. See [tests/TESTING.md](tests/TESTING.md) for more.
 
-### Code Quality
+### Code style
 
 ```bash
-# Format code
 black hai_sh/ tests/
-
-# Lint
-ruff hai_sh/ tests/
+ruff check hai_sh/ tests/
 ```
 
-### Current Test Status
+Releases: [RELEASING.md](./RELEASING.md).
 
-- **Total Tests**: 1147 (all passing ✅)
-- **Coverage**: 85%
-- **Unit Tests**: 1073
-- **Integration Tests**: 74 (provider-specific + cross-provider)
-- **Providers Tested**: OpenAI, Anthropic, Ollama
+## Documentation
 
-## 🎯 Design Philosophy
+- [INSTALL.md](./INSTALL.md): installation, shell integration, troubleshooting
+- [CONFIGURATION.md](./CONFIGURATION.md): every setting, provider setup, examples
+- [USAGE.md](./USAGE.md): tutorial, example queries, workflows
+- [CHANGELOG.md](./CHANGELOG.md): release notes and upgrade notes
+- [PRD.md](./PRD.md) and [ROADMAP.md](./ROADMAP.md): vision and plan
 
-1. **Seamless Integration** - Feel like a natural extension of bash
-2. **Local-First** - Support local/Ollama models for cost-effective daily use
-3. **Safety** - Clear permission boundaries, confidence-based execution
-4. **Transparency** - Always show what's happening (thinking + doing)
-5. **Agile Evolution** - Ship working increments frequently
+## License
 
-## 📚 Documentation
+[GNU Affero General Public License v3.0](./LICENSE).
 
-- **[INSTALL.md](./INSTALL.md)** - Complete installation guide (792 lines)
-  - Prerequisites and system requirements
-  - pip and development installation
-  - Shell integration (bash/zsh)
-  - First-run configuration
-  - Troubleshooting guide
+## Links
 
-- **[CONFIGURATION.md](./CONFIGURATION.md)** - Configuration reference (1272 lines)
-  - All configuration options explained
-  - Provider setup (OpenAI, Anthropic, Ollama)
-  - Context and output settings
-  - 7 example configurations
-  - Security best practices
-
-- **[USAGE.md](./USAGE.md)** - Usage guide and tutorial (1298 lines)
-  - Getting started tutorial
-  - 20+ example queries with output
-  - Common workflows
-  - Tips and best practices
-  - Advanced usage patterns
-
-- **[PRD.md](./PRD.md)** - Product requirements and vision
-- **[ROADMAP.md](./ROADMAP.md)** - Development roadmap and milestones
-
-## 🔒 Security & Privacy
-
-### API Key Security
-
-**✅ DO:**
-- Store API keys in environment variables
-- Use `chmod 600` on config files
-- Add config files to `.gitignore`
-
-**❌ DON'T:**
-- Commit API keys to git
-- Share config files with credentials
-- Use API keys in public repositories
-
-### Privacy-First Options
-
-Use **Ollama** for complete privacy:
-```yaml
-provider: "ollama"  # All data stays on your machine
-context:
-  include_history: false    # Don't send command history
-  include_env_vars: false   # Don't send environment
-```
-
-With OpenAI or Anthropic, shell history isn't sent unless you opt in with
-`context.include_history_for_cloud: true`.
-
-## 🧪 Testing
-
-hai includes comprehensive test coverage:
-
-### Test Categories
-
-- **Unit Tests** (1073): Core functionality, edge cases, error handling
-- **Integration Tests** (74): End-to-end workflows with realistic use cases
-  - Provider-specific tests (OpenAI, Anthropic, Ollama)
-  - Cross-provider scenarios
-  - File operations, git workflows, system queries
-
-### Test Infrastructure
-
-- **Framework**: pytest with pytest-cov
-- **Mocking**: MockLLMProvider for consistent testing
-- **Coverage**: 85% code coverage
-- **CI/CD**: Ready (workflows TBD)
-
-## 🐛 Troubleshooting
-
-### Common Issues
-
-**Command not found:**
-```bash
-# Add to PATH
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-**Keyboard shortcut not working:**
-```bash
-# Check integration
-_hai_test_integration
-
-# Reload shell
-source ~/.bashrc
-```
-
-**Ollama connection refused:**
-```bash
-# Start Ollama server
-ollama serve
-
-# Pull model
-ollama pull gemma4:e2b
-```
-
-**📖 Full troubleshooting guide:** [INSTALL.md](./INSTALL.md#troubleshooting)
-
-## 📝 License
-
-This project is licensed under the **GNU Affero General Public License v3.0** - see [LICENSE](./LICENSE) for details.
-
-## 🔗 Links
-
-- **GitHub**: https://github.com/frankbria/hai-sh
-- **Issues**: https://github.com/frankbria/hai-sh/issues
-- **Discussions**: https://github.com/frankbria/hai-sh/discussions
-- **PyPI**: https://pypi.org/project/hai-sh/
-
-## 🙏 Inspiration & Credits
-
-- Built with a similar agile approach to [parallel-cc](https://github.com/frankbria/parallel-cc)
-- Inspired by the philosophy of making AI accessible and private
-- Thanks to the open-source community for tools like Ollama, pytest, and pydantic
-
-## 📊 Project Stats
-
-- **Lines of Code**: ~10,000+
-- **Tests**: 1147 (100% passing)
-- **Coverage**: 85%
-- **Documentation**: 3,362 lines (INSTALL, CONFIGURATION, USAGE)
-- **Python Version**: 3.9+
-- **License**: AGPL-3.0
-
----
-
-**Status**: 🚧 Under Active Development | v0.1.5
-
-Say "hai" to your new shell assistant! 👋
-
-**Ready to get started?** → [INSTALL.md](./INSTALL.md)
+- PyPI: https://pypi.org/project/hai-sh/
+- Issues: https://github.com/frankbria/hai-sh/issues
+- Built with a similar approach to [parallel-cc](https://github.com/frankbria/parallel-cc).
