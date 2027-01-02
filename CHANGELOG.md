@@ -3,6 +3,17 @@
 All notable changes to hai-sh. Versions follow the `version` in
 `pyproject.toml`; the newest is at the top.
 
+## Unreleased
+
+### Fixed
+
+- **`git config` passes the allow-list only when it reads** (#137). Setting
+  `core.fsmonitor`, `core.pager` or an `alias.*` names a program that a later
+  `git status` or `git log` runs, yet `hai --yes` set them without asking. Now
+  anything that sets, unsets, renames or edits the config shows the reason and
+  asks first. `git config --get user.name`, `git config --list` and
+  `git config user.name` still pass.
+
 ## v0.1.5 (2026-12-01)
 
 ### Upgrade notes (from v0.1.4)
