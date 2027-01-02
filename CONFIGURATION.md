@@ -661,11 +661,18 @@ runs on this machine.
   model from the catalog, then any cloud provider you have already configured
   (for that one question, with a privacy note).
 - from the Ctrl+X Ctrl+H binding (`--suggest-only`), prints its usual JSON
-  with an empty command and the `hai-model pull` command to run.
+  with an empty command and the `hai-model pull` command to run, and exits
+  with status 2.
 - in a pipe or script, prints the command to run and exits with status 1.
 
 **When Ollama isn't installed or running**, hai prints the official install
 command (or `ollama serve`) and never runs it.
+
+**In scripts**, `hai --suggest-only` exits 0 with an answer and 2 when no model
+can answer (the model is missing, Ollama isn't running, or the only model set
+is a retired one). With 2 it still prints its JSON: `conversation` says what to
+do and `command` is empty. Other errors exit 1, with the message on stderr. A
+mistyped option also exits 2, but prints nothing on stdout.
 
 ### `licence_policy`
 

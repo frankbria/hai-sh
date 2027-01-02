@@ -137,6 +137,61 @@ def test_ollama_down_says_what_to_run(shell, env):
     assert "Ollama" in out
 
 
+def stub_hai(env: dict, body: str) -> dict:
+    """PATH starting with a `hai` that runs ``body`` (sh) instead of the real one."""
+    stub = Path(env["HOME"]) / "stub"
+    stub.mkdir()
+    (stub / "hai").write_text(f"#!/bin/sh\n{body}\n")
+    (stub / "hai").chmod(0o755)
+    return dict(env, PATH=str(stub) + os.pathsep + env["PATH"])
+
+
+NO_ANSWER = '{"conversation": "Start Ollama first.", "command": "", "confidence": 0}'
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_exit_2_with_json_is_shown_as_a_reply(shell, env):
+    """hai exits 2 with its usual JSON when no model can answer (#140)."""
+    e = stub_hai(env, f"echo '{NO_ANSWER}'; exit 2")
+    out, rc, line = run_binding(shell, "@hai list the files", e)
+    assert "Error calling hai" not in out, out
+    assert "Start Ollama first." in out and '"conversation"' not in out, out
+    assert rc == "0" and line == "", out
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "echo 'usage: hai [-h]' >&2; exit 2",  # argparse also exits 2
+        f"echo '{NO_ANSWER}'; exit 1",  # any other code is still an error
+    ],
+)
+def test_other_failures_are_still_errors(shell, body, env):
+    out, rc, line = run_binding(shell, "@hai list the files", stub_hai(env, body))
+    assert "Error calling hai" in out, out
+    assert rc == "1", out
+    assert line == "@hai list the files", out  # the typed line comes back
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_exit_2_is_checked_with_jq_when_there_is_no_python(shell, env):
+    """Without python3 the bindings parse with jq, which must spot a non-JSON reply."""
+    if not shutil.which("jq"):
+        pytest.skip("jq is not installed")
+    bindir = Path(env["HOME"]) / "nopython"
+    bindir.mkdir()
+    for tool in ("sh", "jq", "awk", "head", "cat"):
+        (bindir / tool).symlink_to(shutil.which(tool))
+    e = stub_hai(env, 'case "$*" in *good*) echo \'' + NO_ANSWER + "'; exit 2;; esac\n"
+                 "echo 'usage: hai [-h]' >&2; exit 2")
+    e["PATH"] = os.pathsep.join([str(Path(env["HOME"]) / "stub"), str(bindir)])
+    out, rc, line = run_binding(shell, "@hai good", e)
+    assert "Start Ollama first." in out and rc == "0", out
+    out, rc, line = run_binding(shell, "@hai bad", e)
+    assert "Error calling hai" in out and rc == "1", out
+
+
 @pytest.mark.parametrize("shell", SHELLS)
 def test_command_with_quotes_lands_on_the_prompt(shell, fake, env):
     # Double quotes become \" in JSON; the old parser read those as Python

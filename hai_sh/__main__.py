@@ -1054,7 +1054,7 @@ def main():
                 if args.suggest_only and retired:
                     # The bindings may drop stderr; the JSON is all they show.
                     print(model_flow.suggest_only_json(f"{retired} {e}", config_path))
-                    return 0
+                    return model_flow.SUGGEST_ONLY_NO_ANSWER
                 handle_provider_error(str(e))
                 return 1
             if args.suggest_only:
@@ -1064,7 +1064,7 @@ def main():
                 print(model_flow.suggest_only_json(
                     model_flow.ollama_unavailable_message(shown), config_path
                 ))
-                return 0
+                return model_flow.SUGGEST_ONLY_NO_ANSWER
             if len(chain) > 1:
                 handle_provider_error(str(e))
             if not model_flow.is_interactive():
@@ -1123,7 +1123,7 @@ def main():
                         config_path,
                         model=e.model,
                     ))
-                    return 0
+                    return model_flow.SUGGEST_ONLY_NO_ANSWER
                 if not model_flow.is_interactive():
                     handle_provider_error(
                         f"Model '{e.model}' isn't installed in Ollama.",

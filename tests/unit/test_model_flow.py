@@ -95,13 +95,13 @@ def no_terminal(monkeypatch):
 
 
 class TestNoPrompt:
-    def test_suggest_only_missing_model_prints_json_and_exits_0(
+    def test_suggest_only_missing_model_prints_json_and_exits_2(
         self, home, fake, capfd, monkeypatch
     ):
         write_config(home, fake.url)
         fake.pullable.add("gemma4:e2b")
         no_terminal(monkeypatch)
-        assert run_hai("--suggest-only", "list", "files") == 0
+        assert run_hai("--suggest-only", "list", "files") == 2
         out, err = capfd.readouterr()
         data = json.loads(out)
         assert data["command"] == ""
@@ -134,7 +134,7 @@ class TestNoPrompt:
         write_config(home, "http://127.0.0.1:9")
         no_terminal(monkeypatch)
         monkeypatch.setattr(model_cli.m.shutil, "which", lambda n: "/usr/bin/ollama")
-        assert run_hai("--suggest-only", "list", "files") == 0
+        assert run_hai("--suggest-only", "list", "files") == 2
         out, err = capfd.readouterr()
         data = json.loads(out)
         assert data["command"] == ""
@@ -145,7 +145,7 @@ class TestNoPrompt:
         write_config(home, "http://127.0.0.1:9")
         no_terminal(monkeypatch)
         monkeypatch.setattr(model_cli.m.shutil, "which", lambda n: None)
-        assert run_hai("--suggest-only", "list", "files") == 0
+        assert run_hai("--suggest-only", "list", "files") == 2
         data = json.loads(capfd.readouterr().out)
         assert "not installed" in data["conversation"]
         assert "ollama.com" in data["conversation"]
@@ -160,7 +160,7 @@ class TestNoPrompt:
     def test_remote_ollama_down_names_the_host(self, home, capfd, monkeypatch):
         write_config(home, "http://gpu-box.invalid:11434")
         no_terminal(monkeypatch)
-        assert run_hai("--suggest-only", "x") == 0
+        assert run_hai("--suggest-only", "x") == 2
         conv = json.loads(capfd.readouterr().out)["conversation"]
         assert "gpu-box.invalid" in conv and "another machine" in conv
 
@@ -579,7 +579,7 @@ class TestConfigFlagInHints:
             f'    base_url: "{fake.url}"\n    model: "gemma4:e2b"\n'
         )
         no_terminal(monkeypatch)
-        assert run_hai("--config", str(other), "--suggest-only", "list", "files") == 0
+        assert run_hai("--config", str(other), "--suggest-only", "list", "files") == 2
         out, err = capfd.readouterr()
         data = json.loads(out)
         assert f"hai-model --config '{other}' pull gemma4:e2b" in data["conversation"]
