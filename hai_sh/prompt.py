@@ -728,22 +728,25 @@ def _validate_segment(segment: str, receives_pipe: bool = False) -> tuple[bool, 
             )
 
     # awk, sed, find, sort and uniq can run commands or write files through
-    # their own arguments (#128).
-    if base_cmd in CHECKED_TOOLS:
+    # their own arguments (#128); git config can set commands that later git
+    # calls run (#137).
+    is_git_config = base_cmd == "git" and cmd_parts[1] == "config"
+    tool = "git config" if is_git_config else base_cmd
+    if tool in CHECKED_TOOLS:
         try:
             words = shlex.split(segment)
         except ValueError:
-            return False, f"'{base_cmd}' arguments could not be parsed"
-        why = check_tool_arguments(base_cmd, words)
+            return False, f"'{tool}' arguments could not be parsed"
+        why = check_tool_arguments(tool, words[1:] if is_git_config else words)
         if why:
             return False, why
         expanded = unquoted_expansion(segment)
         if expanded == "\\\n":
-            return False, f"A backslash-newline isn't allowed in {base_cmd} arguments"
+            return False, f"A backslash-newline isn't allowed in {tool} arguments"
         if expanded:
             return False, (
                 f"'{expanded}' outside quotes could expand into options or file "
-                f"names for {base_cmd}; quote it"
+                f"names for {tool}; quote it"
             )
 
     return True, None

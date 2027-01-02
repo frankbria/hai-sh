@@ -1,12 +1,12 @@
 """
 Argument rules for allow-listed tools that can run commands or write files
-through their own arguments (#128).
+through their own arguments (#128), or set up commands that run later (#137).
 
 ``validate_command`` checks the first word of each command against the
 allow-list. awk, sed, find, sort and uniq pass it, but each has forms that
 run other programs or write files: awk's ``system()``, sed's ``e`` and ``w``,
-``find -delete``, ``sort -o``, ``uniq in out``. ``check_tool_arguments``
-rejects those forms, so such a command shows a reason and asks first
+``find -delete``, ``sort -o``, ``uniq in out``. ``git config`` can name a
+program that a later git call runs. ``check_tool_arguments`` rejects those forms, so such a command shows a reason and asks first
 (#134). The rules lean strict: a harmless script they can't read costs one
 prompt, never a block.
 """
@@ -554,12 +554,87 @@ def _check_uniq(args: list[str]) -> Optional[str]:
     return None
 
 
+# --------------------------------------------------------- git config
+
+# A setting can name a program that a later git call runs (core.fsmonitor,
+# core.pager, alias.*), so only the forms that read the config pass (#137).
+_GIT_CONFIG_READ_ACTIONS = frozenset({
+    "--get", "--get-all", "--get-regexp", "--get-urlmatch",
+    "--get-color", "--get-colorbool", "--list", "-l",
+})
+_GIT_CONFIG_FLAGS = frozenset({
+    "--global", "--system", "--local", "--worktree",
+    "--null", "--name-only", "--show-origin", "--show-scope",
+    "--includes", "--no-includes", "--fixed-value",
+    "--bool", "--int", "--bool-or-int", "--bool-or-str", "--path", "--expiry-date",
+})
+_GIT_CONFIG_VALUE = frozenset({"--file", "--blob", "--type", "--default"})
+# git 2.46 added subcommands. These two read; the others (set, unset, edit,
+# rename-section, remove-section) don't. Older gits take the word as a key and
+# fail, because a key needs a dot.
+_GIT_CONFIG_READ_SUBCOMMANDS = frozenset({"list", "get"})
+_GIT_CONFIG_GET_FLAGS = frozenset({"--all", "--regexp", "--show-names"})
+_GIT_CONFIG_GET_VALUE = frozenset({"--value", "--url"})
+
+
+def _check_git_config(args: list[str]) -> Optional[str]:
+    # git only reads a subcommand from the first word.
+    subcommand = args[0] if args and args[0] in _GIT_CONFIG_READ_SUBCOMMANDS else None
+    reads = subcommand is not None
+    flags, value_options = _GIT_CONFIG_FLAGS, _GIT_CONFIG_VALUE
+    if subcommand == "get":
+        flags, value_options = flags | _GIT_CONFIG_GET_FLAGS, value_options | _GIT_CONFIG_GET_VALUE
+
+    i = 1 if subcommand else 0
+    while i < len(args):
+        word = args[i]
+        if word == "--":
+            i += 1
+            break
+        if not word.startswith("-") or word == "-":
+            break  # git reads no options after the first name
+        if word.startswith("--"):
+            name, eq, _ = word.partition("=")
+            if name in value_options:
+                # The value is the next word whatever it is, even "--get".
+                i += 0 if eq else 1
+            elif word in _GIT_CONFIG_READ_ACTIONS:
+                reads = True
+            elif word not in flags:
+                return f"git config {name} isn't one of the options that only read the config"
+        else:
+            for j, letter in enumerate(word[1:], 1):
+                if letter in "ft":  # --file, --type
+                    i += 0 if word[j + 1:] else 1
+                    break
+                if letter == "l":
+                    reads = True
+                elif letter != "z":
+                    return f"git config -{letter} isn't one of the options that only read the config"
+        i += 1
+
+    operands = args[i:]
+    if reads:
+        return None
+    if not operands:
+        return "git config needs a name, --get or --list to read a setting"
+    if "." not in operands[0]:
+        return f"git config {operands[0]} can change the config; only reading it is allowed"
+    if len(operands) > 1:
+        return (
+            f"git config with a name and a value sets {operands[0]}, and git can run "
+            f"programs named in its config"
+        )
+    return None
+
+
 _CHECKERS: dict[str, Callable[[list[str]], Optional[str]]] = {
     "awk": _check_awk,
     "sed": _check_sed,
     "find": _check_find,
     "sort": _check_sort,
     "uniq": _check_uniq,
+    "git config": _check_git_config,
 }
 
 CHECKED_TOOLS = frozenset(_CHECKERS)
@@ -567,6 +642,9 @@ CHECKED_TOOLS = frozenset(_CHECKERS)
 
 def check_tool_arguments(base_cmd: str, words: list[str]) -> Optional[str]:
     """Why ``words`` (a parsed command, tool name first) may run or write, or None.
+
+    For ``git config``, ``base_cmd`` is ``"git config"`` and ``words`` starts
+    at ``config``.
 
     Example:
         >>> check_tool_arguments("sort", ["sort", "-o", "out", "in"])

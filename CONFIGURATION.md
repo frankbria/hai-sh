@@ -1614,6 +1614,19 @@ typed. These rules are not configurable:
 
   These rules lean strict: a harmless script they can't read only costs
   a prompt.
+- **`git config` may only read the config.** A setting can name a program that
+  a later git call runs (`core.fsmonitor`, `core.pager`, `alias.*`), so these
+  ask: a name with a value (`git config core.pager less`, with `--global` or
+  any other option too), `--add`, `--replace-all`, `--unset`, `--unset-all`,
+  `--rename-section`, `--remove-section`, `-e`/`--edit`, the newer
+  `git config set`/`unset`/`edit`/`rename-section`/`remove-section`, and any
+  option hai doesn't know. These pass: `--get`, `--get-all`, `--get-regexp`,
+  `--get-urlmatch`, `--get-color`, `--get-colorbool`, `--list`/`-l`, a single
+  name (`git config user.name`), `git config list` and `git config get`, with
+  options such as `--global`, `--file F`, `--type T` and `--show-origin`. Git
+  reads no options after the first name, so `git config user.name --get` sets
+  a value and asks. `*`, `?`, `[`, `{` and `$` must be quoted here too:
+  `core.{pager,editor}` is two words, a name and a value.
 - **Always asked about:** `||`, `;`, a background `&`, `|&`, a newline between
   commands, `<`/`>` redirects, `$(...)`, backticks, `${...}`, `$'...'` quoting,
   and every command not on the allow-list (`mkdir`, `mv`, `tar`,
