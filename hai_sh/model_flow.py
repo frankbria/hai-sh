@@ -34,6 +34,12 @@ from hai_sh.model_cli import (
 
 ProviderChoice = Tuple[Any, str]  # (provider instance, provider name)
 
+# Exit status of --suggest-only when no model can answer: stdout still holds
+# the JSON, with a message and no command. Scripts see a failure, and the
+# shell bindings show the message as a reply (#140). argparse also exits 2 on
+# a usage error, but then stdout is empty.
+SUGGEST_ONLY_NO_ANSWER = 2
+
 
 def _binding_unsafe(raw: str) -> bool:
     """True when ``raw`` can't appear in a binding message as typed."""

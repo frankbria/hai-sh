@@ -1114,7 +1114,7 @@ def test_suggest_only_names_the_retired_model_when_ollama_is_down_too():
                             with patch('sys.stdout', new_callable=io.StringIO) as out:
                                 code = main()
 
-    assert code == 0
+    assert code == 2  # a diagnostic, not an answer (#140)
     conversation = json.loads(out.getvalue())['conversation']
     assert "'claude-sonnet-4-5' was retired" in conversation
     assert "'claude-sonnet-5-5'" in conversation
@@ -1142,7 +1142,7 @@ def test_suggest_only_names_the_retired_model_without_ollama_in_the_chain():
                         with patch('sys.stdout', new_callable=io.StringIO) as out:
                             code = main()
 
-    assert code == 0
+    assert code == 2  # a diagnostic, not an answer (#140)
     conversation = json.loads(out.getvalue())['conversation']
     assert "'claude-sonnet-4-5' was retired" in conversation
     assert "'claude-sonnet-5-5'" in conversation
@@ -1177,7 +1177,7 @@ def test_suggest_only_retired_model_keeps_an_unsafe_config_path_out(ollama_down)
                             with patch('sys.stdout', new_callable=io.StringIO) as out:
                                 code = main()
 
-    assert code == 0
+    assert code == 2  # a diagnostic, not an answer (#140)
     conversation = json.loads(out.getvalue())['conversation']
     assert "'claude-sonnet-4-5' was retired" in conversation
     assert "YOUR_CONFIG_FILE" in conversation

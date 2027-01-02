@@ -76,6 +76,8 @@ except:
         return $?
     # Fallback to jq if available
     elif command -v jq &> /dev/null; then
+        # Not JSON: fail, as the python3 branch does
+        print -r "$json" | jq -e 'type == "object"' &> /dev/null || return 1
         print -r "$json" | jq -r '.conversation'
         print "<<<SEPARATOR>>>"
         print -r "$json" | jq -r '.command'
@@ -249,6 +251,12 @@ _hai_trigger_widget() {
         print ""
         json_response=$(hai --suggest-only "$query" 2>&1)
         local exit_code=$?
+    fi
+
+    # Exit status 2 with JSON means no model can answer and the JSON says why:
+    # show it as a reply. Without JSON (a usage error) it's an error.
+    if [[ $exit_code -eq 2 ]] && _hai_parse_json "$json_response" &> /dev/null; then
+        exit_code=0
     fi
 
     if [[ $exit_code -ne 0 ]]; then

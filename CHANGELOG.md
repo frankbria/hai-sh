@@ -5,6 +5,16 @@ All notable changes to hai-sh. Versions follow the `version` in
 
 ## Unreleased
 
+### Changed
+
+- **`hai --suggest-only` exits 2 when no model can answer** (#140): the model
+  isn't installed, Ollama isn't running, or the only model set is a retired
+  one. It exited 0, so `hai --suggest-only … && next_step` went on with no
+  command. The JSON it prints is the same, and the Ctrl+X Ctrl+H bindings show
+  its message as a normal reply. **Run `hai-install-shell` again** (then open a
+  new shell) to update the binding: an older copy in `~/.hai/` shows the same
+  message as raw JSON under "Error calling hai".
+
 ### Fixed
 
 - **`git config` passes the allow-list only when it reads** (#137). Setting

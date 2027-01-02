@@ -223,7 +223,7 @@ Confidence: 95%
 |---|---|
 | `-y`, `--yes` | Skip the confidence and read-only checks and run without asking. hai still asks first for a command outside the allow-list (with the reason) or one matching a dangerous pattern such as `rm`. |
 | `--confirm` | Always ask before running. |
-| `--suggest-only` | Suggest without running (prints JSON; used by the shell binding). |
+| `--suggest-only` | Suggest without running (prints JSON; used by the shell binding). Exits 2 when no model can answer; the JSON then says why and has an empty `command`. |
 | `--model NAME` | Use this model for this question only. |
 | `--provider NAME` | Use `openai`, `anthropic` or `ollama` for this question only. |
 | `--config FILE` | Use another config file (default `~/.hai/config.yaml`). |
